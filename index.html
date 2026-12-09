@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="간단하고 빠른 할 일 관리 앱">
+  <title>할 일</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230062ff'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <!-- 글꼴: Inter(본문)·Mona Sans(제목) + 한글용 Pretendard. 오프라인이면 시스템 글꼴로 대체된다. -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Mona+Sans:wght@500;600;700&display=swap">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="layout">
+  <!-- 왼쪽: 선택한 할 일의 상세 메모 -->
+  <aside class="panel memo-panel" id="memo-panel" aria-labelledby="memo-heading">
+    <div class="panel-head">
+      <h2 class="panel-title" id="memo-heading">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+             stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>
+        </svg>
+        메모
+      </h2>
+      <span class="memo-status" id="memo-status" aria-live="polite"></span>
+    </div>
+    <div class="memo-empty" id="memo-empty">
+      <p>할 일을 누르면 여기에 <strong>상세 내용</strong>을 기록할 수 있어요.</p>
+      <p class="memo-empty-sub">준비물, 링크, 진행 상황 등을 자유롭게 적어 두세요. 입력하는 대로 자동 저장돼요.</p>
+    </div>
+    <div class="memo-editor" id="memo-editor" hidden>
+      <div class="memo-target">
+        <span class="memo-check" id="memo-check" aria-hidden="true"></span>
+        <div class="memo-target-body">
+          <p class="memo-title" id="memo-title"></p>
+          <p class="memo-meta" id="memo-meta"></p>
+        </div>
+      </div>
+      <label class="visually-hidden" for="memo-text">상세 메모</label>
+      <textarea class="memo-text" id="memo-text" maxlength="5000"
+                placeholder="상세 내용을 적어 보세요.&#10;예) 준비물, 참고 링크, 진행 상황…"></textarea>
+      <div class="memo-foot">
+        <span class="memo-count" id="memo-count">0 / 5000</span>
+        <button class="text-btn" id="memo-close" type="button">선택 해제</button>
+      </div>
+    </div>
+  </aside>
+
+  <div class="page">
+    <header class="app-header">
+      <p class="app-date"><time id="today"></time></p>
+      <h1 class="app-title" id="app-title">할 일</h1>
+    </header>
+
+    <!-- 현황: 카드를 누르면 해당 항목만 목록에 보인다 -->
+    <section class="overview" aria-labelledby="overview-title">
+      <div class="overview-head">
+        <h2 class="overview-title" id="overview-title">현황</h2>
+        <p class="progress-text" id="progress-text"></p>
+      </div>
+      <div class="progress-track" aria-hidden="true">
+        <div class="progress-bar" id="progress-bar"></div>
+      </div>
+      <nav class="stats" aria-label="현황별 보기">
+        <a class="stat" href="#/" data-filter="all">
+          <span class="stat-label">전체</span>
+          <span class="stat-value"><span data-stat="total">0</span><span class="stat-unit">건</span></span>
+        </a>
+        <a class="stat" href="#/active" data-filter="active">
+          <span class="stat-label">진행 중</span>
+          <span class="stat-value"><span data-stat="active">0</span><span class="stat-unit">건</span></span>
+        </a>
+        <a class="stat" href="#/completed" data-filter="completed">
+          <span class="stat-label">완료</span>
+          <span class="stat-value"><span data-stat="completed">0</span><span class="stat-unit">건</span></span>
+        </a>
+        <a class="stat stat-overdue" href="#/overdue" data-filter="overdue">
+          <span class="stat-label">기한 지남</span>
+          <span class="stat-value"><span data-stat="overdue">0</span><span class="stat-unit">건</span></span>
+        </a>
+      </nav>
+      <p class="overview-note" id="due-today-note" hidden></p>
+    </section>
+
+    <p class="notice" id="storage-warning" role="alert" hidden>
+      브라우저 저장소를 사용할 수 없어 변경 사항이 저장되지 않아요. 페이지를 닫으면 목록이 사라질 수 있어요.
+    </p>
+
+    <!-- 검색: 할 일 화면과 완료 페이지 모두에 적용 -->
+    <div class="search" role="search">
+      <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" aria-hidden="true" focusable="false">
+        <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+      </svg>
+      <label class="visually-hidden" for="search-input">할 일 검색</label>
+      <input class="search-input" id="search-input" type="search" placeholder="키워드로 검색 (제목·단계)"
+             autocomplete="off" enterkeyhint="search">
+      <kbd class="search-shortcut" aria-hidden="true">/</kbd>
+      <button class="search-clear" id="search-clear" type="button" aria-label="검색어 지우기" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+             aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <p class="search-status" id="search-status" role="status" aria-live="polite"></p>
+
+    <main class="card" id="main-card">
+      <form class="composer" id="new-todo-form" autocomplete="off">
+        <label class="visually-hidden" for="new-todo">새 할 일</label>
+        <input class="composer-input" id="new-todo" type="text" placeholder="할 일을 입력하세요"
+               maxlength="200" autocomplete="off" autofocus>
+        <label class="due-field" title="마감일 (선택)">
+          <span class="visually-hidden">마감일 (선택)</span>
+          <input class="due-input" id="new-todo-due" type="date">
+        </label>
+        <button class="btn-primary" type="submit">추가</button>
+      </form>
+
+      <div class="list-head" id="list-head" hidden>
+        <h2 class="list-title" id="list-title">전체</h2>
+        <div class="sort-toggle" role="group" aria-label="정렬 방식">
+          <button type="button" data-sort="due" aria-pressed="true">마감일순</button>
+          <button type="button" data-sort="manual" aria-pressed="false">직접 정렬</button>
+        </div>
+      </div>
+
+      <ul class="todo-list" id="todo-list" aria-labelledby="list-title"></ul>
+
+      <div class="empty-state" id="empty-state" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"
+             stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <rect x="8" y="2" width="8" height="4" rx="1"/>
+          <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>
+          <path d="m9 14 2 2 4-4"/>
+        </svg>
+        <p id="empty-message"></p>
+      </div>
+
+      <footer class="card-footer" id="footer" hidden>
+        <div class="footer-info">
+          <span id="todo-count"></span>
+          <a class="archive-link" id="archive-link" href="#/completed" hidden></a>
+        </div>
+        <div class="footer-actions">
+          <button class="text-btn" id="toggle-all" type="button">모두 완료</button>
+          <button class="text-btn danger" id="clear-completed" type="button">완료 항목 삭제</button>
+        </div>
+      </footer>
+    </main>
+
+    <!-- 완료한 일 페이지: 완료한 날짜별로 묶어 최근 순으로 보여 준다 -->
+    <section class="card archive" id="archive" aria-labelledby="archive-title" hidden>
+      <div class="archive-head">
+        <a class="back-link" href="#/">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+               stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg>
+          할 일로 돌아가기
+        </a>
+        <div class="archive-title-row">
+          <h2 class="archive-title" id="archive-title">완료한 일 <span class="archive-count" id="archive-count"></span></h2>
+          <button class="text-btn danger" id="archive-clear" type="button" hidden>모두 삭제</button>
+        </div>
+      </div>
+      <div class="archive-groups" id="archive-groups"></div>
+      <div class="empty-state" id="archive-empty" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"
+             stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/>
+        </svg>
+        <p id="archive-empty-message"></p>
+      </div>
+    </section>
+
+    <p class="hint hint-pointer">더블클릭으로 수정 · 좌우로 끌어서 완료/미루기·삭제 · 위아래로 끌어서 순서 변경 (<kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd>)</p>
+    <p class="hint hint-touch">오른쪽으로 밀면 완료 · 왼쪽으로 밀면 미루기·삭제 · 길게 눌러 끌면 순서 변경</p>
+  </div>
+
+  <!-- 오른쪽: 월 달력(마감일 기준) -->
+  <aside class="panel calendar-panel" id="calendar-panel" aria-labelledby="cal-title">
+    <div class="cal-head">
+      <h2 class="panel-title cal-title" id="cal-title" aria-live="polite"></h2>
+      <div class="cal-nav">
+        <button class="cal-nav-btn" id="cal-prev" type="button" aria-label="이전 달">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+               stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <button class="cal-today-btn" id="cal-today" type="button">오늘</button>
+        <button class="cal-nav-btn" id="cal-next" type="button" aria-label="다음 달">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+               stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 18l6-6-6-6"/></svg>
+        </button>
+      </div>
+    </div>
+    <p class="cal-summary" id="cal-summary"></p>
+    <div class="cal-weekdays" aria-hidden="true">
+      <span class="sun">일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span class="sat">토</span>
+    </div>
+    <div class="cal-grid" id="cal-grid"></div>
+    <div class="cal-detail">
+      <div class="cal-detail-head">
+        <h3 class="cal-detail-title" id="cal-detail-title" tabindex="-1"></h3>
+        <button class="text-btn" id="cal-show-month" type="button" hidden>이번 달 전체</button>
+      </div>
+      <ul class="cal-list" id="cal-list"></ul>
+      <p class="cal-list-empty" id="cal-list-empty" hidden></p>
+      <button class="btn-small cal-add" id="cal-add" type="button" hidden></button>
+    </div>
+  </aside>
+  </div>
+
+  <div class="toast" id="toast" hidden>
+    <span class="toast-message" id="toast-message"></span>
+    <button class="toast-undo" id="toast-undo" type="button">되돌리기</button>
+  </div>
+  <div class="visually-hidden" id="announcer" role="status" aria-live="polite"></div>
+
+  <template id="todo-item-template">
+    <li class="todo">
+      <div class="todo-main">
+        <!-- 스와이프할 때 드러나는 배경: 오른쪽으로 밀면 완료, 왼쪽으로 밀면 미루기/삭제 -->
+        <div class="swipe-bg swipe-bg-right" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"
+               stroke-linejoin="round" focusable="false"><path d="M5 12.5 10 17.5 19 7"/></svg>
+          <span class="swipe-label">완료</span>
+        </div>
+        <div class="swipe-bg swipe-bg-left" aria-hidden="true">
+          <div class="swipe-actions">
+            <button class="swipe-btn swipe-postpone" type="button" tabindex="-1">미루기</button>
+            <button class="swipe-btn swipe-delete" type="button" tabindex="-1">삭제</button>
+          </div>
+        </div>
+
+        <div class="todo-row">
+          <input class="todo-toggle" type="checkbox">
+          <div class="todo-body">
+            <span class="todo-title"></span>
+            <div class="todo-meta">
+              <span class="todo-due" hidden></span>
+              <span class="todo-memo" hidden>메모</span>
+              <button class="subtask-summary" type="button" aria-expanded="false" hidden></button>
+            </div>
+          </div>
+          <div class="todo-actions">
+            <button class="icon-btn subtask-btn" type="button" title="단계 나누기" aria-expanded="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                   stroke-linejoin="round" aria-hidden="true" focusable="false">
+                <path d="M11 6h10M11 12h10M11 18h10"/>
+                <path d="m3 6 1.5 1.5L7 5"/>
+                <path d="m3 12 1.5 1.5L7 11"/>
+                <path d="m3 18 1.5 1.5L7 17"/>
+              </svg>
+            </button>
+            <button class="icon-btn postpone-btn" type="button" title="하루 미루기">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                   stroke-linejoin="round" aria-hidden="true" focusable="false">
+                <path d="M21 4v6h-6"/>
+                <path d="M3 17a9 9 0 0 1 15.4-6.4L21 10"/>
+              </svg>
+            </button>
+            <button class="icon-btn memo-btn" type="button" title="메모">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                   stroke-linejoin="round" aria-hidden="true" focusable="false">
+                <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>
+              </svg>
+            </button>
+            <button class="icon-btn edit-btn" type="button" title="수정">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+               stroke-linejoin="round" aria-hidden="true" focusable="false">
+            <path d="M12 20h9"/>
+            <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>
+          </svg>
+        </button>
+        <button class="icon-btn delete-btn" type="button" title="삭제">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+               stroke-linejoin="round" aria-hidden="true" focusable="false">
+            <path d="M3 6h18"/>
+            <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+            <path d="m19 6-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+          </svg>
+        </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 하위 작업(단계) -->
+      <div class="subtasks" hidden>
+        <ol class="subtask-list"></ol>
+        <form class="subtask-form" autocomplete="off">
+          <input class="subtask-input" type="text" maxlength="100" placeholder="다음 단계 추가" aria-label="새 단계">
+          <button class="btn-small" type="submit">추가</button>
+        </form>
+        <p class="subtask-hint"></p>
+      </div>
+    </li>
+  </template>
+
+  <template id="subtask-template">
+    <li class="subtask">
+      <input class="subtask-toggle" type="checkbox">
+      <span class="subtask-title"><span class="subtask-text"></span></span>
+      <button class="subtask-delete" type="button" title="단계 삭제">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+             aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </li>
+  </template>
+
+  <script src="js/todo-core.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

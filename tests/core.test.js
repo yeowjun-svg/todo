@@ -1,0 +1,559 @@
+/* TodoCore 단위 테스트 — tests/index.html을 브라우저로 열면 실행된다. */
+(function () {
+  'use strict';
+
+  const Core = window.TodoCore;
+  const results = [];
+
+  function test(name, fn) {
+    try {
+      fn();
+      results.push({ name, ok: true });
+    } catch (error) {
+      results.push({ name, ok: false, message: error.message });
+    }
+  }
+
+  function deepEqual(a, b) {
+    if (Object.is(a, b)) return true;
+    if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    const keysA = Object.keys(a);
+    const keysB = Object.keys(b);
+    if (keysA.length !== keysB.length) return false;
+    return keysA.every((key) => Object.prototype.hasOwnProperty.call(b, key) && deepEqual(a[key], b[key]));
+  }
+
+  function assertEqual(actual, expected, label = '') {
+    if (!deepEqual(actual, expected)) {
+      throw new Error(`${label ? label + ': ' : ''}expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+    }
+  }
+
+  function assert(condition, label) {
+    if (!condition) throw new Error(label || 'assertion failed');
+  }
+
+  /** 메모리 기반 Storage 대역. failWrites면 setItem이 예외를 던진다(용량 초과 흉내). */
+  function fakeStorage(initial = {}, { failWrites = false } = {}) {
+    const data = { ...initial };
+    return {
+      data,
+      getItem: (key) => (key in data ? data[key] : null),
+      setItem: (key, value) => {
+        if (failWrites) throw new Error('QuotaExceededError');
+        data[key] = String(value);
+      },
+    };
+  }
+
+  const todo = (id, title, completed = false, dueDate = null, subtasks = [], completedAt = null) => ({ id, title, completed, completedAt, dueDate, createdAt: 1, subtasks, notes: '' });
+  const sample = () => [todo('a', '장보기'), todo('b', '운동하기', true), todo('c', '책 읽기')];
+
+  // ---------------------------------------------------------------- normalizeTitle
+
+  test('normalizeTitle: 앞뒤 공백 제거', () => {
+    assertEqual(Core.normalizeTitle('  우유 사기 \n'), '우유 사기');
+  });
+
+  test('normalizeTitle: 문자열이 아니면 빈 문자열', () => {
+    assertEqual(Core.normalizeTitle(undefined), '');
+    assertEqual(Core.normalizeTitle(42), '');
+    assertEqual(Core.normalizeTitle(null), '');
+  });
+
+  test('normalizeTitle: 최대 길이로 자르되 이모지를 반으로 자르지 않음', () => {
+    const long = '😀'.repeat(Core.MAX_TITLE_LENGTH + 10);
+    const result = Core.normalizeTitle(long);
+    assertEqual(Array.from(result).length, Core.MAX_TITLE_LENGTH);
+    assert(!/[\uD800-\uDBFF]$/.test(result), '끝에 짝 없는 서로게이트가 남음');
+  });
+
+  // ---------------------------------------------------------------- addTodo
+
+  test('addTodo: 새 항목을 맨 앞에 추가', () => {
+    const next = Core.addTodo(sample(), '  빨래  ', { id: 'n', now: 99 });
+    assertEqual(next[0], { id: 'n', title: '빨래', completed: false, completedAt: null, dueDate: null, createdAt: 99, subtasks: [], notes: '' });
+    assertEqual(next.length, 4);
+  });
+
+  test('addTodo: 마감일 저장, 잘못된 날짜는 null', () => {
+    assertEqual(Core.addTodo([], 'a', { dueDate: '2026-12-31' })[0].dueDate, '2026-12-31');
+    assertEqual(Core.addTodo([], 'a', { dueDate: '2026-02-30' })[0].dueDate, null);
+    assertEqual(Core.addTodo([], 'a', { dueDate: '' })[0].dueDate, null);
+  });
+
+  test('addTodo: 빈 제목이면 원본 배열을 그대로 반환', () => {
+    const todos = sample();
+    assert(Core.addTodo(todos, '   ') === todos, '참조가 바뀜');
+    assert(Core.addTodo(todos, '') === todos, '참조가 바뀜');
+  });
+
+  test('addTodo: 원본 배열을 변경하지 않음', () => {
+    const todos = sample();
+    Core.addTodo(todos, '새 일');
+    assertEqual(todos.length, 3);
+  });
+
+  test('addTodo: id를 자동으로 만들고 서로 겹치지 않음', () => {
+    const first = Core.addTodo([], 'x');
+    const second = Core.addTodo(first, 'y');
+    assert(typeof second[0].id === 'string' && second[0].id.length > 0, 'id 없음');
+    assert(second[0].id !== second[1].id, 'id 중복');
+  });
+
+  // ---------------------------------------------------------------- toggle
+
+  test('toggleTodo: 해당 항목만 완료 상태를 뒤집음', () => {
+    const todos = sample();
+    const next = Core.toggleTodo(todos, 'a');
+    assertEqual(next[0].completed, true);
+    assert(next[1] === todos[1] && next[2] === todos[2], '다른 항목의 참조가 바뀜');
+    assertEqual(todos[0].completed, false, '원본이 변경됨');
+  });
+
+  test('toggleTodo: 없는 id면 원본 반환', () => {
+    const todos = sample();
+    assert(Core.toggleTodo(todos, 'zzz') === todos);
+  });
+
+  test('toggleAll: 모두 완료 / 모두 미완료', () => {
+    const done = Core.toggleAll(sample(), true);
+    assert(done.every((t) => t.completed), '모두 완료되지 않음');
+    const undone = Core.toggleAll(done, false);
+    assert(undone.every((t) => !t.completed), '모두 미완료되지 않음');
+  });
+
+  test('toggleAll: 이미 같은 상태면 원본 반환', () => {
+    const done = Core.toggleAll(sample(), true);
+    assert(Core.toggleAll(done, true) === done);
+    const empty = [];
+    assert(Core.toggleAll(empty, true) === empty);
+  });
+
+  // ---------------------------------------------------------------- updateTitle
+
+  test('updateTitle: 제목 변경(공백 정리 포함)', () => {
+    const next = Core.updateTitle(sample(), 'c', '  소설 읽기 ');
+    assertEqual(next[2].title, '소설 읽기');
+  });
+
+  test('updateTitle: 같은 제목이면 원본 반환', () => {
+    const todos = sample();
+    assert(Core.updateTitle(todos, 'a', ' 장보기 ') === todos);
+  });
+
+  test('updateTitle: 빈 제목이면 항목 삭제', () => {
+    const next = Core.updateTitle(sample(), 'a', '   ');
+    assertEqual(next.map((t) => t.id), ['b', 'c']);
+  });
+
+  test('updateTitle: 없는 id면 원본 반환', () => {
+    const todos = sample();
+    assert(Core.updateTitle(todos, 'zzz', '무엇') === todos);
+    assert(Core.updateTitle(todos, 'zzz', '') === todos);
+  });
+
+  // ---------------------------------------------------------------- remove / clear
+
+  test('removeTodo: 해당 항목 삭제', () => {
+    assertEqual(Core.removeTodo(sample(), 'b').map((t) => t.id), ['a', 'c']);
+  });
+
+  test('removeTodo: 없는 id면 원본 반환', () => {
+    const todos = sample();
+    assert(Core.removeTodo(todos, 'zzz') === todos);
+  });
+
+  test('clearCompleted: 완료 항목만 삭제, 없으면 원본 반환', () => {
+    const cleared = Core.clearCompleted(sample());
+    assertEqual(cleared.map((t) => t.id), ['a', 'c']);
+    assert(Core.clearCompleted(cleared) === cleared);
+  });
+
+  // ---------------------------------------------------------------- filter / count
+
+  test('filterTodos: all / active / completed', () => {
+    const todos = sample();
+    assert(Core.filterTodos(todos, 'all') === todos);
+    assertEqual(Core.filterTodos(todos, 'active').map((t) => t.id), ['a', 'c']);
+    assertEqual(Core.filterTodos(todos, 'completed').map((t) => t.id), ['b']);
+  });
+
+  test('countActive', () => {
+    assertEqual(Core.countActive(sample()), 2);
+    assertEqual(Core.countActive([]), 0);
+  });
+
+  test('parseFilter: 해시 해석', () => {
+    assertEqual(Core.parseFilter('#/active'), 'active');
+    assertEqual(Core.parseFilter('#/completed'), 'completed');
+    assertEqual(Core.parseFilter('#active'), 'active');
+    assertEqual(Core.parseFilter('#/'), 'all');
+    assertEqual(Core.parseFilter(''), 'all');
+    assertEqual(Core.parseFilter('#/unknown'), 'all');
+    assertEqual(Core.parseFilter(undefined), 'all');
+  });
+
+  // ---------------------------------------------------------------- 저장소
+
+  test('saveTodos → loadTodos 왕복', () => {
+    const storage = fakeStorage();
+    assertEqual(Core.saveTodos(storage, 'k', sample()), true);
+    assertEqual(Core.loadTodos(storage, 'k'), sample());
+  });
+
+  test('loadTodos: 값이 없거나 저장소가 없으면 빈 목록', () => {
+    assertEqual(Core.loadTodos(fakeStorage(), 'k'), []);
+    assertEqual(Core.loadTodos(null, 'k'), []);
+  });
+
+  test('loadTodos: 깨진 JSON이면 빈 목록', () => {
+    assertEqual(Core.loadTodos(fakeStorage({ k: '{not json' }), 'k'), []);
+  });
+
+  test('loadTodos: getItem이 예외를 던져도 빈 목록', () => {
+    const storage = { getItem() { throw new Error('SecurityError'); } };
+    assertEqual(Core.loadTodos(storage, 'k'), []);
+  });
+
+  test('sanitizeTodos: 잘못된 항목·중복 id 제거, 필드 정규화', () => {
+    const raw = [
+      { id: 'a', title: ' 정상 ', completed: true, createdAt: 5 },
+      { id: 'a', title: '중복 id', completed: false, createdAt: 6 },
+      { id: 'b', title: '   ' },
+      { id: 3, title: '숫자 id' },
+      null,
+      '문자열',
+      { id: 'c', title: '필드 누락', completed: 'yes' },
+    ];
+    raw.push({ id: 'd', title: '마감 있음', dueDate: '2027-01-05' }, { id: 'e', title: '이상한 마감', dueDate: '내일' });
+    assertEqual(Core.sanitizeTodos(raw), [
+      { id: 'a', title: '정상', completed: true, completedAt: null, dueDate: null, createdAt: 5, subtasks: [], notes: '' },
+      { id: 'c', title: '필드 누락', completed: false, completedAt: null, dueDate: null, createdAt: 0, subtasks: [], notes: '' },
+      { id: 'd', title: '마감 있음', completed: false, completedAt: null, dueDate: '2027-01-05', createdAt: 0, subtasks: [], notes: '' },
+      { id: 'e', title: '이상한 마감', completed: false, completedAt: null, dueDate: null, createdAt: 0, subtasks: [], notes: '' },
+    ]);
+    assertEqual(Core.sanitizeTodos({ not: 'array' }), []);
+  });
+
+  test('saveTodos: 쓰기 실패 시 false', () => {
+    assertEqual(Core.saveTodos(fakeStorage({}, { failWrites: true }), 'k', sample()), false);
+    assertEqual(Core.saveTodos(null, 'k', sample()), false);
+  });
+
+  // ---------------------------------------------------------------- 마감일 · 현황
+
+  const TODAY = '2026-12-09';
+  const dated = () => [
+    todo('a', '지난 일', false, '2026-12-01'),
+    todo('b', '오늘 일', false, TODAY),
+    todo('c', '완료된 지난 일', true, '2026-11-30'),
+    todo('d', '마감 없음'),
+    todo('e', '다음 주', false, '2026-12-15'),
+  ];
+
+  test('normalizeDueDate: 형식·실존 날짜 검증', () => {
+    assertEqual(Core.normalizeDueDate('2024-02-29'), '2024-02-29');
+    assertEqual(Core.normalizeDueDate('2025-02-29'), null);
+    assertEqual(Core.normalizeDueDate('2026-13-01'), null);
+    assertEqual(Core.normalizeDueDate('2026-1-1'), null);
+    assertEqual(Core.normalizeDueDate(null), null);
+  });
+
+  test('toDateString: 로컬 날짜', () => {
+    assertEqual(Core.toDateString(new Date(2026, 0, 5, 23, 59)), '2026-01-05');
+  });
+
+  test('daysBetween: 월·연도 경계 포함', () => {
+    assertEqual(Core.daysBetween('2026-12-30', '2027-01-02'), 3);
+    assertEqual(Core.daysBetween('2026-03-02', '2026-02-27'), -3);
+  });
+
+  test('describeDue: 지남 / 오늘 / 내일 / D-n / 날짜 / 완료', () => {
+    assertEqual(Core.describeDue('2026-12-06', TODAY), { label: '3일 지남', tone: 'overdue' });
+    assertEqual(Core.describeDue(TODAY, TODAY), { label: '오늘 마감', tone: 'today' });
+    assertEqual(Core.describeDue('2026-12-10', TODAY), { label: '내일 마감', tone: 'soon' });
+    assertEqual(Core.describeDue('2026-12-15', TODAY), { label: 'D-6', tone: 'soon' });
+    assertEqual(Core.describeDue('2026-12-20', TODAY), { label: '12월 20일', tone: 'later' });
+    assertEqual(Core.describeDue('2027-01-20', TODAY), { label: '2027년 1월 20일', tone: 'later' });
+    assertEqual(Core.describeDue('2026-12-06', TODAY, true), { label: '12월 6일', tone: 'done' });
+  });
+
+  test('formatDateLong: 요일 포함', () => {
+    assertEqual(Core.formatDateLong('2026-12-09'), '2026년 12월 9일 (수)');
+  });
+
+  test('getStats: 전체/진행 중/완료/기한 지남/오늘 마감', () => {
+    assertEqual(Core.getStats(dated(), TODAY), { total: 5, active: 4, completed: 1, overdue: 1, dueToday: 1 });
+    assertEqual(Core.getStats([], TODAY), { total: 0, active: 0, completed: 0, overdue: 0, dueToday: 0 });
+  });
+
+  test('filterTodos: overdue는 미완료 + 마감 지난 항목만', () => {
+    assertEqual(Core.filterTodos(dated(), 'overdue', TODAY).map((t) => t.id), ['a']);
+    assertEqual(Core.parseFilter('#/overdue'), 'overdue');
+  });
+
+  test('updateTodo: 제목·마감일 동시 변경, 같으면 원본 반환', () => {
+    const todos = dated();
+    const next = Core.updateTodo(todos, 'd', { title: ' 마감 생김 ', dueDate: '2026-12-24' });
+    assertEqual(next[3], { ...todos[3], title: '마감 생김', dueDate: '2026-12-24' });
+    assert(Core.updateTodo(todos, 'a', { title: '지난 일', dueDate: '2026-12-01' }) === todos, '변경 없는데 참조가 바뀜');
+    assertEqual(Core.setDueDate(todos, 'a', null)[0].dueDate, null);
+    assertEqual(Core.updateTodo(todos, 'a', { title: '' }).length, 4);
+  });
+
+
+  // ---------------------------------------------------------------- 미루기 · 단계
+
+  test('addDays: 월·연도 경계', () => {
+    assertEqual(Core.addDays('2026-12-31', 1), '2027-01-01');
+    assertEqual(Core.addDays('2028-02-28', 1), '2028-02-29');
+    assertEqual(Core.addDays('2026-03-01', -1), '2026-02-28');
+  });
+
+  test('postponeTodo: 마감 없음/지남/오늘 → 내일, 남은 마감은 +1일, 완료 항목은 그대로', () => {
+    const todos = [
+      todo('none', '없음'),
+      todo('past', '지남', false, '2026-12-01'),
+      todo('today', '오늘', false, TODAY),
+      todo('later', '나중', false, '2026-12-20'),
+      todo('done', '완료', true, '2026-12-01'),
+    ];
+    const due = (id) => Core.postponeTodo(todos, id, TODAY).find((t) => t.id === id).dueDate;
+    assertEqual(due('none'), '2026-12-10');
+    assertEqual(due('past'), '2026-12-10');
+    assertEqual(due('today'), '2026-12-10');
+    assertEqual(due('later'), '2026-12-21');
+    assert(Core.postponeTodo(todos, 'done', TODAY) === todos, '완료 항목이 바뀜');
+  });
+
+  test('addSubtask: 추가·공백 무시·최대 5개', () => {
+    let todos = [todo('p', '이사 준비')];
+    todos = Core.addSubtask(todos, 'p', '  짐 싸기 ', { id: 's1' });
+    assertEqual(todos[0].subtasks, [{ id: 's1', title: '짐 싸기', completed: false }]);
+    const same = Core.addSubtask(todos, 'p', '   ');
+    assert(same === todos, '빈 단계로 참조가 바뀜');
+    for (let i = 2; i <= 6; i += 1) todos = Core.addSubtask(todos, 'p', '단계 ' + i);
+    assertEqual(todos[0].subtasks.length, Core.MAX_SUBTASKS);
+  });
+
+  test('addSubtask: 완료된 항목에 단계를 더하면 다시 진행 중', () => {
+    const todos = Core.addSubtask([todo('p', '완료됨', true)], 'p', '새 단계');
+    assertEqual(todos[0].completed, false);
+  });
+
+  test('toggleSubtask: 모든 단계 완료 → 상위 완료, 하나 해제 → 상위 미완료', () => {
+    const subs = [{ id: 'a', title: '1', completed: true }, { id: 'b', title: '2', completed: false }];
+    let todos = [todo('p', '큰 일', false, null, subs)];
+    todos = Core.toggleSubtask(todos, 'p', 'b');
+    assertEqual(todos[0].completed, true);
+    assertEqual(todos[0].subtasks.map((s) => s.completed), [true, true]);
+    todos = Core.toggleSubtask(todos, 'p', 'a');
+    assertEqual(todos[0].completed, false);
+    assert(Core.toggleSubtask(todos, 'p', 'zzz') === todos, '없는 단계로 참조가 바뀜');
+  });
+
+  test('toggleSubtask: 수동으로 완료한 상위 항목은 일부 단계 체크로 풀리지 않음', () => {
+    const subs = [{ id: 'a', title: '1', completed: false }, { id: 'b', title: '2', completed: false }];
+    const todos = Core.toggleSubtask([todo('p', '큰 일', true, null, subs)], 'p', 'a');
+    assertEqual(todos[0].completed, true);
+  });
+
+  test('removeSubtask', () => {
+    const subs = [{ id: 'a', title: '1', completed: false }, { id: 'b', title: '2', completed: false }];
+    const todos = [todo('p', '큰 일', false, null, subs)];
+    assertEqual(Core.removeSubtask(todos, 'p', 'a')[0].subtasks.map((s) => s.id), ['b']);
+    assert(Core.removeSubtask(todos, 'p', 'zzz') === todos);
+  });
+
+  test('sanitizeTodos: 단계 검증(잘못된 항목 제거, 최대 5개)', () => {
+    const subtasks = [
+      { id: 's1', title: ' 하나 ', completed: true },
+      { id: 's1', title: '중복' },
+      { id: 's2', title: '' },
+      null,
+      ...[3, 4, 5, 6, 7].map((n) => ({ id: 's' + n, title: '단계' + n })),
+    ];
+    const [result] = Core.sanitizeTodos([{ id: 'p', title: '상위', subtasks }]);
+    assertEqual(result.subtasks.length, 5);
+    assertEqual(result.subtasks[0], { id: 's1', title: '하나', completed: true });
+    assertEqual(Core.sanitizeTodos([{ id: 'q', title: '단계 필드 없음' }])[0].subtasks, []);
+  });
+
+  // ---------------------------------------------------------------- 순서 바꾸기
+
+  test('moveTodo: 앞/뒤로 옮기기', () => {
+    const ids = (list) => list.map((t) => t.id);
+    const todos = [todo('a', 'A'), todo('b', 'B'), todo('c', 'C'), todo('d', 'D')];
+    assertEqual(ids(Core.moveTodo(todos, 'a', 'c', 'after')), ['b', 'c', 'a', 'd']);
+    assertEqual(ids(Core.moveTodo(todos, 'd', 'b', 'before')), ['a', 'd', 'b', 'c']);
+    assertEqual(ids(Core.moveTodo(todos, 'a', 'd', 'after')), ['b', 'c', 'd', 'a']);
+    assertEqual(ids(Core.moveTodo(todos, 'd', 'a', 'before')), ['d', 'a', 'b', 'c']);
+    assertEqual(ids(todos), ['a', 'b', 'c', 'd'], '원본이 변경됨');
+  });
+
+  test('moveTodo: 제자리·없는 id면 원본 반환', () => {
+    const todos = [todo('a', 'A'), todo('b', 'B')];
+    assert(Core.moveTodo(todos, 'a', 'a') === todos);
+    assert(Core.moveTodo(todos, 'a', 'b', 'before') === todos, '이미 b 앞인데 참조가 바뀜');
+    assert(Core.moveTodo(todos, 'zzz', 'a') === todos);
+    assert(Core.moveTodo(todos, 'a', 'zzz') === todos);
+  });
+
+  test('moveTodo: 필터로 일부만 보일 때 보이는 이웃 기준으로 이동', () => {
+    // 진행 중 보기에서 c를 a 앞으로: 사이의 완료 항목 b는 자리를 지킨다
+    const todos = [todo('a', 'A'), todo('b', 'B', true), todo('c', 'C')];
+    assertEqual(Core.moveTodo(todos, 'c', 'a', 'before').map((t) => t.id), ['c', 'a', 'b']);
+  });
+
+  test('sortByDue: 기한 지남 → 가까운 마감 → 마감 없음 → 완료, 같은 묶음은 기존 순서 유지', () => {
+    const todos = [
+      todo('n1', '마감 없음 1'),
+      todo('late', '다음 주', false, '2026-12-15'),
+      todo('done', '완료(지난 마감)', true, '2026-12-01'),
+      todo('today', '오늘', false, TODAY),
+      todo('n2', '마감 없음 2'),
+      todo('over', '기한 지남', false, '2026-12-05'),
+      todo('today2', '오늘 2', false, TODAY),
+    ];
+    assertEqual(Core.sortByDue(todos).map((t) => t.id), ['over', 'today', 'today2', 'late', 'n1', 'n2', 'done']);
+  });
+
+  test('sortByDue: hold에 든 완료 항목은 제자리 유지, 이미 정렬됐으면 원본 반환', () => {
+    const todos = [todo('a', 'A', true, '2026-12-10'), todo('b', 'B', false, '2026-12-20')];
+    assertEqual(Core.sortByDue(todos).map((t) => t.id), ['b', 'a']);
+    assert(Core.sortByDue(todos, new Set(['a'])) === todos, '제자리여야 함');
+    const sorted = Core.sortByDue(todos);
+    assert(Core.sortByDue(sorted) === sorted, '이미 정렬됐는데 참조가 바뀜');
+  });
+
+
+  // ---------------------------------------------------------------- 완료 기록 · 검색
+
+  test('완료 시각: 완료하면 기록, 되돌리면 지움(토글·모두 완료·단계 완료)', () => {
+    let todos = [todo('a', 'A'), todo('b', 'B', false, null, [{ id: 's', title: '단계', completed: false }])];
+    todos = Core.toggleTodo(todos, 'a', 1000);
+    assertEqual([todos[0].completed, todos[0].completedAt], [true, 1000]);
+    todos = Core.toggleTodo(todos, 'a', 2000);
+    assertEqual([todos[0].completed, todos[0].completedAt], [false, null]);
+    todos = Core.toggleSubtask(todos, 'b', 's', 3000);
+    assertEqual(todos[1].completedAt, 3000);
+    todos = Core.toggleAll(todos, true, 4000);
+    assertEqual(todos.map((t) => t.completedAt), [4000, 3000]);
+    todos = Core.addSubtask(todos, 'b', '새 단계');
+    assertEqual([todos[1].completed, todos[1].completedAt], [false, null]);
+  });
+
+  test('sanitizeTodos: completedAt은 완료 항목의 숫자만 유지', () => {
+    const [a, b, c] = Core.sanitizeTodos([
+      { id: 'a', title: 'A', completed: true, completedAt: 5 },
+      { id: 'b', title: 'B', completed: false, completedAt: 5 },
+      { id: 'c', title: 'C', completed: true, completedAt: 'x' },
+    ]);
+    assertEqual([a.completedAt, b.completedAt, c.completedAt], [5, null, null]);
+  });
+
+  test('groupCompletedByDate: 날짜별·최근순, 기록 없는 항목은 맨 뒤', () => {
+    const at = (y, m, d, h) => new Date(y, m - 1, d, h).getTime();
+    const todos = [
+      todo('old', '옛 완료', true, null, [], at(2026, 12, 1, 9)),
+      todo('active', '진행 중'),
+      todo('legacy', '기록 없음', true),
+      todo('t1', '오늘 아침', true, null, [], at(2026, 12, 9, 8)),
+      todo('t2', '오늘 오후', true, null, [], at(2026, 12, 9, 15)),
+    ];
+    const groups = Core.groupCompletedByDate(todos);
+    assertEqual(groups.map((g) => g.date), ['2026-12-09', '2026-12-01', null]);
+    assertEqual(groups[0].items.map((t) => t.id), ['t2', 't1']);
+  });
+
+  test('parseQuery: 공백으로 나누고 소문자·중복 제거', () => {
+    assertEqual(Core.parseQuery('  장보기  Milk milk '), ['장보기', 'milk']);
+    assertEqual(Core.parseQuery(''), []);
+    assertEqual(Core.parseQuery(null), []);
+  });
+
+  test('matchesQuery: 제목·단계에서 모든 키워드(AND)를 찾음, 대소문자 무시', () => {
+    const t = todo('a', '주간 회의 Slides', false, null, [{ id: 's', title: '지표 정리', completed: false }]);
+    assert(Core.matchesQuery(t, Core.parseQuery('회의')), '제목');
+    assert(Core.matchesQuery(t, Core.parseQuery('slides')), '대소문자');
+    assert(Core.matchesQuery(t, Core.parseQuery('지표')), '단계');
+    assert(Core.matchesQuery(t, Core.parseQuery('회의 지표')), '제목+단계 AND');
+    assert(!Core.matchesQuery(t, Core.parseQuery('회의 장보기')), '하나라도 없으면 제외');
+    assert(Core.matchesQuery(t, []), '검색어 없으면 모두');
+  });
+
+  test('findMatches: 여러 번·여러 키워드, 겹치면 합침', () => {
+    assertEqual(Core.findMatches('사과 사과 배', ['사과']), [[0, 2], [3, 5]]);
+    assertEqual(Core.findMatches('Apple pie', ['app', 'pple']), [[0, 5]]);
+    assertEqual(Core.findMatches('없음', ['x']), []);
+    assertEqual(Core.findMatches('text', []), []);
+  });
+
+  test('removeMany', () => {
+    const todos = [todo('a', 'A'), todo('b', 'B'), todo('c', 'C')];
+    assertEqual(Core.removeMany(todos, ['a', 'c']).map((t) => t.id), ['b']);
+    assert(Core.removeMany(todos, ['zzz']) === todos);
+  });
+
+
+  // ---------------------------------------------------------------- 메모 · 달력
+
+  test('메모: 저장·정규화·길이 제한, 검색 대상에 포함', () => {
+    let todos = [todo('a', 'A')];
+    const memo = '  준비물: 우산\n링크 https://example.com  ';
+    todos = Core.updateTodo(todos, 'a', { notes: memo });
+    assertEqual(todos[0].notes, memo, '공백·줄바꿈은 그대로');
+    assert(Core.updateTodo(todos, 'a', { notes: todos[0].notes }) === todos, '같으면 원본');
+    assertEqual(Array.from(Core.normalizeNotes('가'.repeat(Core.MAX_NOTES_LENGTH + 5))).length, Core.MAX_NOTES_LENGTH);
+    assertEqual(Core.normalizeNotes(42), '');
+    assert(Core.matchesQuery(todos[0], Core.parseQuery('우산')), '메모 내용 검색');
+    assertEqual(Core.sanitizeTodos([{ id: 'x', title: 'X', notes: 7 }])[0].notes, '');
+    assertEqual(Core.sanitizeTodos([{ id: 'x', title: 'X', notes: '메모' }])[0].notes, '메모');
+  });
+
+  test('addMonths: 연도 경계', () => {
+    assertEqual(Core.addMonths(2026, 12, 1), { year: 2027, month: 1 });
+    assertEqual(Core.addMonths(2026, 1, -1), { year: 2025, month: 12 });
+    assertEqual(Core.addMonths(2026, 5, -17), { year: 2024, month: 12 });
+  });
+
+  test('monthGrid: 42칸, 1일이 속한 주의 일요일부터', () => {
+    const grid = Core.monthGrid(2026, 12); // 2026-12-01은 화요일
+    assertEqual(grid.length, 42);
+    assertEqual(grid[0], '2026-11-29');
+    assertEqual(grid[2], '2026-12-01');
+    assertEqual(grid[41], '2027-01-09');
+    assertEqual(Core.monthGrid(2026, 11)[0], '2026-11-01', '1일이 일요일이면 그날부터');
+  });
+
+  test('groupByDueDate: 날짜별 묶음, 미완료 먼저, 마감 없는 항목 제외', () => {
+    const map = Core.groupByDueDate([
+      todo('a', 'A', true, '2026-12-10'),
+      todo('b', 'B', false, '2026-12-10'),
+      todo('c', 'C'),
+      todo('d', 'D', false, '2026-12-12'),
+    ]);
+    assertEqual(Array.from(map.keys()).sort(), ['2026-12-10', '2026-12-12']);
+    assertEqual(map.get('2026-12-10').map((t) => t.id), ['b', 'a']);
+  });
+
+  // ---------------------------------------------------------------- 결과 출력
+
+  const failed = results.filter((r) => !r.ok);
+  const summary = document.getElementById('summary');
+  summary.textContent = failed.length
+    ? `실패 ${failed.length}개 / 전체 ${results.length}개`
+    : `모두 통과 (${results.length}개)`;
+  summary.dataset.status = failed.length ? 'fail' : 'pass';
+  document.title = (failed.length ? '✗ ' : '✓ ') + summary.textContent;
+
+  const list = document.getElementById('results');
+  for (const r of results) {
+    const li = document.createElement('li');
+    li.className = r.ok ? 'pass' : 'fail';
+    li.textContent = (r.ok ? 'PASS  ' : 'FAIL  ') + r.name + (r.ok ? '' : ' — ' + r.message);
+    list.append(li);
+  }
+})();
