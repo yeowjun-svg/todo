@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MeetingCore 테스트</title>
+  <style>
+    body { margin: 24px; font: 14px/1.6 ui-monospace, Consolas, monospace; background: #fff; color: #1b1e27; }
+    #summary { font-size: 18px; font-weight: 700; }
+    #summary[data-status="pass"] { color: #15803d; }
+    #summary[data-status="fail"] { color: #b91c1c; }
+    ul { padding: 0; list-style: none; }
+    .pass { color: #15803d; }
+    .fail { color: #b91c1c; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <p id="summary">실행 중…</p>
+  <ul id="results"></ul>
+  <!-- 샘플 회의록으로 만든 .docx(base64). 자동 점검 스크립트가 읽어 Word 구조를 검사한다. -->
+  <pre id="docx-sample" hidden></pre>
+  <script src="../js/todo-core.js"></script>
+  <script src="../js/meeting-core.js"></script>
+  <script src="../js/docx-template.js"></script>
+  <script src="../js/docx-export.js"></script>
+  <script src="meeting.test.js"></script>
+</body>
+</html>

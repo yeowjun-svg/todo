@@ -54,6 +54,10 @@
     <header class="app-header">
       <p class="app-date"><time id="today"></time></p>
       <h1 class="app-title" id="app-title">할 일</h1>
+      <nav class="view-tabs" aria-label="화면 전환">
+        <a class="view-tab" data-view="todos" href="#/">할 일</a>
+        <a class="view-tab" data-view="meetings" href="#/meetings">회의록</a>
+      </nav>
     </header>
 
     <!-- 현황: 카드를 누르면 해당 항목만 목록에 보인다 -->
@@ -174,6 +178,212 @@
       </div>
     </section>
 
+    <!-- 회의록: 목록(#/meetings) · 붙여넣기(#/meetings/new) · 편집(#/meetings/draft, #/meetings/<id>) -->
+    <section class="meetings" id="meetings" aria-label="회의록" hidden>
+      <p class="notice" id="mt-storage-warning" role="alert" hidden>
+        브라우저 저장소를 사용할 수 없어 회의록이 저장되지 않아요.
+      </p>
+
+      <!-- 목록 화면 -->
+      <div class="mt-home" id="mt-home">
+        <div class="mt-summary">
+          <article class="card mt-next" id="mt-next" aria-labelledby="mt-next-title">
+            <h2 class="mt-card-title" id="mt-next-title">다음 회의</h2>
+            <div id="mt-next-body"></div>
+          </article>
+          <article class="card mt-open" aria-labelledby="mt-open-title">
+            <h2 class="mt-card-title" id="mt-open-title">미완료 액션 아이템</h2>
+            <p class="mt-open-count"><span id="mt-open-count">0</span><span class="stat-unit">건</span></p>
+            <p class="mt-open-detail" id="mt-open-detail"></p>
+          </article>
+        </div>
+
+        <section class="card mt-section" aria-labelledby="mt-actions-title">
+          <div class="mt-section-head">
+            <h2 class="mt-section-title" id="mt-actions-title">액션 아이템 모아 보기</h2>
+            <div class="mt-filters" role="group" aria-label="액션 아이템 보기">
+              <button type="button" data-action-filter="open" aria-pressed="true">미완료</button>
+              <button type="button" data-action-filter="urgent" aria-pressed="false">임박·초과</button>
+              <button type="button" data-action-filter="undecided" aria-pressed="false">마감 미정</button>
+              <button type="button" data-action-filter="all" aria-pressed="false">전체</button>
+            </div>
+          </div>
+          <ul class="mt-action-list" id="mt-action-list"></ul>
+          <p class="mt-empty" id="mt-action-empty" hidden></p>
+        </section>
+
+        <section class="card mt-section" aria-labelledby="mt-list-title">
+          <div class="mt-section-head">
+            <h2 class="mt-section-title" id="mt-list-title">회의록 목록</h2>
+            <a class="btn-small mt-new-btn" href="#/meetings/new">+ 새 회의록</a>
+          </div>
+          <div class="search mt-search" role="search">
+            <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" aria-hidden="true" focusable="false">
+              <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+            </svg>
+            <label class="visually-hidden" for="mt-search-input">회의록 검색</label>
+            <input class="search-input" id="mt-search-input" type="search"
+                   placeholder="키워드로 검색 (회의명·참석자·내용·액션 아이템)" autocomplete="off" enterkeyhint="search">
+          </div>
+          <p class="search-status" id="mt-search-status" role="status" aria-live="polite"></p>
+          <ul class="mt-list" id="mt-list"></ul>
+          <p class="mt-empty" id="mt-list-empty" hidden></p>
+        </section>
+      </div>
+
+      <!-- 새 회의록: 정리본 붙여넣기 -->
+      <div class="card mt-import" id="mt-import" hidden>
+        <a class="back-link" href="#/meetings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+               stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg>
+          회의록 목록
+        </a>
+        <h2 class="mt-section-title">새 회의록</h2>
+        <ol class="mt-steps">
+          <li>
+            <strong>요약 요청문을 복사해 Claude 채팅에 붙여넣고</strong>, 맨 아래 [녹취 원문] 자리에 음성 변환 텍스트를 넣어 보내세요.
+            <div class="mt-step-actions">
+              <button class="btn-small" id="mt-copy-prompt" type="button">요약 요청문 복사</button>
+              <span class="mt-copy-status" id="mt-copy-status" role="status" aria-live="polite"></span>
+            </div>
+            <details class="mt-prompt">
+              <summary>요청문 내용 보기</summary>
+              <pre id="mt-prompt-text"></pre>
+            </details>
+          </li>
+          <li>
+            <strong>Claude가 정리해 준 결과를 아래에 붙여넣고</strong> [항목 나누기]를 누르세요. 저장 전에 모든 항목을 고칠 수 있어요.
+          </li>
+        </ol>
+        <label class="visually-hidden" for="mt-paste">정리된 회의록 붙여넣기</label>
+        <textarea class="mt-textarea mt-paste" id="mt-paste" rows="14"
+                  placeholder="[회의 정보]&#10;회의명: …&#10;일시: 2026-12-10 14:00&#10;…&#10;&#10;[1. 회의 목적 및 배경]&#10;…"></textarea>
+        <p class="mt-import-error" id="mt-import-error" role="alert" hidden></p>
+        <div class="mt-import-actions">
+          <button class="text-btn" id="mt-blank" type="button">빈 양식으로 직접 작성</button>
+          <button class="btn-primary" id="mt-parse" type="button">항목 나누기</button>
+        </div>
+      </div>
+
+      <!-- 편집 화면 -->
+      <form class="mt-editor" id="mt-editor" autocomplete="off" hidden>
+        <div class="mt-editor-bar">
+          <a class="back-link" href="#/meetings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                 stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg>
+            회의록 목록
+          </a>
+          <span class="mt-save-status" id="mt-save-status" role="status" aria-live="polite"></span>
+        </div>
+        <p class="mt-draft-note" id="mt-draft-note" hidden>
+          아직 저장하지 않은 초안이에요. 내용을 확인·수정한 뒤 아래 <strong>[저장]</strong>을 누르세요.
+        </p>
+
+        <section class="card mt-block" aria-labelledby="mt-info-title">
+          <h3 class="mt-block-title" id="mt-info-title">회의 정보</h3>
+          <div class="mt-grid">
+            <label class="mt-field mt-wide"><span>회의명</span><input data-field="title" type="text" maxlength="200"></label>
+            <label class="mt-field"><span>날짜</span><input data-field="date" type="date"></label>
+            <label class="mt-field"><span>시간</span><input data-field="time" type="text" maxlength="60" placeholder="14:00~15:30"></label>
+            <label class="mt-field"><span>장소</span><input data-field="place" type="text" maxlength="200"></label>
+            <label class="mt-field"><span>작성자</span><input data-field="author" type="text" maxlength="100"></label>
+            <label class="mt-field mt-wide"><span>참석자</span><input data-field="attendees" type="text" maxlength="500"></label>
+            <label class="mt-field mt-wide"><span>소속 구분</span><input data-field="affiliation" type="text" maxlength="500"></label>
+          </div>
+        </section>
+
+        <section class="card mt-block" aria-labelledby="mt-speaker-title">
+          <h3 class="mt-block-title" id="mt-speaker-title">발화자 이름 바꾸기</h3>
+          <p class="mt-help">‘발화자 N’과 줄임 표기 ‘발N’을 회의록 전체에서 한 번에 실명으로 바꿔요.</p>
+          <div class="mt-speakers" id="mt-speakers"></div>
+          <p class="mt-speaker-done" id="mt-speaker-done" hidden></p>
+          <button class="btn-small" id="mt-rename" type="button" hidden>일괄 변경</button>
+        </section>
+
+        <section class="card mt-block" aria-labelledby="mt-purpose-title">
+          <h3 class="mt-block-title" id="mt-purpose-title">1. 회의 목적 및 배경</h3>
+          <label class="visually-hidden" for="mt-purpose">회의 목적 및 배경</label>
+          <textarea class="mt-textarea" id="mt-purpose" data-field="purpose" rows="3"></textarea>
+          <p class="mt-help">줄마다 한 문단이 돼요.</p>
+        </section>
+
+        <section class="card mt-block" aria-labelledby="mt-discussion-title">
+          <h3 class="mt-block-title" id="mt-discussion-title">2. 주요 논의 내용</h3>
+          <label class="visually-hidden" for="mt-discussion">주요 논의 내용</label>
+          <textarea class="mt-textarea mt-mono" id="mt-discussion" data-field="discussion" rows="10"></textarea>
+          <p class="mt-help"><code>## 소제목</code> · <code>- 항목</code> · <code>&nbsp;&nbsp;- 하위 항목</code>(두 칸 들여쓰기). 소제목 번호(2-1, 2-2…)는 Word에서 자동으로 붙어요.</p>
+        </section>
+
+        <section class="card mt-block" aria-labelledby="mt-decisions-title">
+          <h3 class="mt-block-title" id="mt-decisions-title">3. 결정 사항</h3>
+          <label class="visually-hidden" for="mt-decisions">결정 사항</label>
+          <textarea class="mt-textarea" id="mt-decisions" data-field="decisions" rows="4"></textarea>
+          <p class="mt-help">한 줄에 하나씩. Word에서는 ①, ② 번호가 붙어요.</p>
+        </section>
+
+        <section class="card mt-block" aria-labelledby="mt-actions-edit-title">
+          <div class="mt-block-head">
+            <h3 class="mt-block-title" id="mt-actions-edit-title">4. 액션 아이템</h3>
+            <button class="text-btn" id="mt-register-all" type="button" hidden>모두 할 일로 등록</button>
+          </div>
+          <div class="mt-action-head" aria-hidden="true">
+            <span>#</span><span>업무 내용</span><span>담당자</span><span>기한</span><span>상태</span><span></span>
+          </div>
+          <ol class="mt-action-rows" id="mt-action-rows"></ol>
+          <button class="text-btn" id="mt-add-action" type="button">+ 액션 아이템 추가</button>
+          <label class="mt-field mt-note-field"><span>표 아래 주석</span>
+            <textarea class="mt-textarea" data-field="actionNote" rows="2"></textarea>
+          </label>
+          <label class="mt-check-option" id="mt-register-option" hidden>
+            <input type="checkbox" id="mt-register-on-save" checked>
+            저장할 때 액션 아이템을 할 일 하나로 묶어 등록하기(회의명 아래에 액션별 단계로)
+          </label>
+        </section>
+
+        <section class="card mt-block" aria-labelledby="mt-next-edit-title">
+          <h3 class="mt-block-title" id="mt-next-edit-title">5. 다음 회의</h3>
+          <div class="mt-grid">
+            <label class="mt-field mt-wide"><span>일시</span><input data-field="next.when" type="text" maxlength="200" placeholder="2026-12-17 14:00 또는 미정"></label>
+            <label class="mt-field"><span>날짜 고르기</span><input id="mt-next-date" type="date"></label>
+            <label class="mt-field mt-wide"><span>안건</span><textarea class="mt-textarea" data-field="next.agenda" rows="2"></textarea></label>
+          </div>
+        </section>
+
+        <section class="card mt-block" aria-labelledby="mt-checks-title">
+          <div class="mt-block-head">
+            <h3 class="mt-block-title" id="mt-checks-title">6. 확인 필요 사항</h3>
+            <span class="mt-checks-count" id="mt-checks-count"></span>
+          </div>
+          <ul class="mt-checks" id="mt-checks"></ul>
+          <div class="mt-check-add">
+            <label class="visually-hidden" for="mt-check-input">확인 필요 사항 추가</label>
+            <input class="mt-input" id="mt-check-input" type="text" maxlength="300" placeholder="확인할 내용을 입력하고 Enter">
+            <button class="btn-small" id="mt-check-add" type="button">추가</button>
+          </div>
+        </section>
+
+        <section class="card mt-block mt-carry" id="mt-carry" aria-labelledby="mt-carry-title" hidden>
+          <h3 class="mt-block-title" id="mt-carry-title">이전 회의의 미완료 항목</h3>
+          <ul class="mt-action-list" id="mt-carry-list"></ul>
+        </section>
+
+        <section class="card mt-block" aria-labelledby="mt-footer-title">
+          <h3 class="mt-block-title" id="mt-footer-title">문서 끝 안내문</h3>
+          <label class="visually-hidden" for="mt-footer">문서 끝 안내문</label>
+          <textarea class="mt-textarea" id="mt-footer" data-field="footer" rows="2"></textarea>
+        </section>
+
+        <div class="mt-editor-actions">
+          <button class="text-btn danger" id="mt-delete" type="button">삭제</button>
+          <span class="mt-spacer"></span>
+          <button class="text-btn" id="mt-cancel" type="button" hidden>초안 버리기</button>
+          <button class="btn-secondary" id="mt-export" type="button">Word로 저장</button>
+          <button class="btn-primary" id="mt-save" type="submit">저장</button>
+        </div>
+      </form>
+    </section>
+
     <p class="hint hint-pointer">더블클릭으로 수정 · 좌우로 끌어서 완료/미루기·삭제 · 위아래로 끌어서 순서 변경 (<kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd>)</p>
     <p class="hint hint-touch">오른쪽으로 밀면 완료 · 왼쪽으로 밀면 미루기·삭제 · 길게 눌러 끌면 순서 변경</p>
   </div>
@@ -211,6 +421,17 @@
   </aside>
   </div>
 
+  <dialog class="mt-dialog" id="mt-dialog" aria-labelledby="mt-dialog-title">
+    <form method="dialog">
+      <h2 class="mt-dialog-title" id="mt-dialog-title"></h2>
+      <p class="mt-dialog-message" id="mt-dialog-message"></p>
+      <ul class="mt-dialog-list" id="mt-dialog-list"></ul>
+      <div class="mt-dialog-actions">
+        <button class="text-btn" value="cancel" id="mt-dialog-cancel">취소</button>
+        <button class="btn-primary" value="ok" id="mt-dialog-ok">확인</button>
+      </div>
+    </form>
+  </dialog>
   <div class="toast" id="toast" hidden>
     <span class="toast-message" id="toast-message"></span>
     <button class="toast-undo" id="toast-undo" type="button">되돌리기</button>
@@ -239,7 +460,10 @@
             <span class="todo-title"></span>
             <div class="todo-meta">
               <span class="todo-due" hidden></span>
+              <span class="todo-status" hidden>진행 중</span>
               <span class="todo-memo" hidden>메모</span>
+              <span class="todo-assignee" hidden></span>
+              <a class="todo-meeting" hidden></a>
               <button class="subtask-summary" type="button" aria-expanded="false" hidden></button>
             </div>
           </div>
@@ -309,6 +533,10 @@
   </template>
 
   <script src="js/todo-core.js"></script>
+  <script src="js/meeting-core.js"></script>
+  <script src="js/docx-template.js"></script>
+  <script src="js/docx-export.js"></script>
   <script src="js/app.js"></script>
+  <script src="js/meetings.js"></script>
 </body>
 </html>

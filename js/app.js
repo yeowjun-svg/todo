@@ -76,6 +76,8 @@
     calListEmpty: byId('cal-list-empty'),
     calAdd: byId('cal-add'),
     subtaskTemplate: byId('subtask-template'),
+    meetings: byId('meetings'),
+    viewTabs: Array.from(document.querySelectorAll('.view-tab')),
   };
 
   const SWIPE_LOCK_PX = 8; // 이만큼 움직여야 가로/세로 의도를 판단
@@ -112,6 +114,9 @@
   let skipFlip = false; // 끌어서 놓을 때는 자체 애니메이션을 쓰므로 FLIP 생략
   let openSwipeLi = null; // 왼쪽으로 밀어 버튼이 열린 항목
   let suppressClick = false; // 스와이프 직후 따라오는 click 무시
+  let meetingsView = isMeetingsHash(location.hash); // 회의록 화면(#/meetings…)인지
+  let meetingTitles = new Map(); // 회의 id → 회의명(할 일의 '출처 회의' 배지에 쓴다) — meetings.js가 채운다
+  const changeListeners = new Set(); // 할 일 목록이 바뀌면 알림 받을 곳(회의록 화면)
 
   // ---------------------------------------------------------------- 상태 · 저장
 
@@ -135,7 +140,16 @@
     if (undoMessage) offerUndo(previous, undoMessage);
     else dismissUndo(); // 이후 변경이 생기면 예전 스냅숏으로 되돌리면 안 된다
     render();
+    notifyChange();
     return true;
+  }
+
+  function notifyChange() {
+    for (const listener of changeListeners) listener(todos);
+  }
+
+  function isMeetingsHash(hash) {
+    return /^#\/meetings(\/|$)/.test(String(hash || ''));
   }
 
   function loadSortMode() {
@@ -195,11 +209,17 @@
     rendering = true;
     try {
       // '완료' 현황은 별도 페이지(완료한 일)로 보여 준다.
-      const archiveView = filter === 'completed';
-      document.body.dataset.view = archiveView ? 'archive' : 'list';
-      els.mainCard.hidden = archiveView;
+      const archiveView = filter === 'completed' && !meetingsView;
+      document.body.dataset.view = meetingsView ? 'meetings' : archiveView ? 'archive' : 'list';
+      els.mainCard.hidden = archiveView || meetingsView;
       els.archive.hidden = !archiveView;
-      els.appTitle.textContent = archiveView ? '완료한 일' : '할 일';
+      els.meetings.hidden = !meetingsView;
+      els.appTitle.textContent = meetingsView ? '회의록' : archiveView ? '완료한 일' : '할 일';
+      for (const tab of els.viewTabs) {
+        const active = (tab.dataset.view === 'meetings') === meetingsView;
+        if (active) tab.setAttribute('aria-current', 'page');
+        else tab.removeAttribute('aria-current');
+      }
       let matched;
       if (archiveView) {
         renderList([]);
@@ -362,6 +382,21 @@
     li.classList.toggle('completed', todo.completed);
     li.classList.toggle('selected', todo.id === selectedId);
     li.querySelector('.todo-memo').hidden = !todo.notes;
+    const status = li.querySelector('.todo-status');
+    status.hidden = Core.getStatus(todo) !== 'doing';
+    const assignee = li.querySelector('.todo-assignee');
+    assignee.hidden = !todo.assignee;
+    assignee.textContent = todo.assignee;
+    assignee.title = todo.assignee ? '담당자: ' + todo.assignee : '';
+    const meetingLink = li.querySelector('.todo-meeting');
+    const meetingTitle = todo.meetingId ? meetingTitles.get(todo.meetingId) : undefined;
+    meetingLink.hidden = meetingTitle === undefined;
+    if (meetingTitle !== undefined) {
+      meetingLink.href = '#/meetings/' + encodeURIComponent(todo.meetingId);
+      meetingLink.textContent = meetingTitle || '제목 없는 회의';
+      meetingLink.title = '출처 회의록 열기';
+      meetingLink.setAttribute('aria-label', `출처 회의: ${meetingTitle || '제목 없는 회의'}`);
+    }
     li.querySelector('.memo-btn').setAttribute('aria-label', `‘${todo.title}’ 메모${todo.notes ? ' (작성됨)' : ''}`);
     li.querySelector('.memo-btn').classList.toggle('has-notes', Boolean(todo.notes));
     li.classList.toggle('overdue', Core.isOverdue(todo, today));
@@ -398,21 +433,25 @@
   /** 단계 요약 배지(단계 2/4)와 펼친 단계 목록을 맞춘다. */
   function updateSubtasks(li, todo) {
     const subtasks = todo.subtasks;
+    const group = Core.isGroup(todo); // 회의 묶음: 단계 = 회의록 액션 아이템
+    const unit = group ? '액션' : '단계';
     const done = subtasks.filter((s) => s.completed).length;
+    li.classList.toggle('group', group);
     // 검색어가 단계 안에만 있으면 왜 검색됐는지 보이도록 단계 목록을 펼쳐 준다.
     const subtaskMatch = terms.length > 0 && subtasks.some((s) => Core.findMatches(s.title, terms).length > 0);
     const isOpen = expanded.has(todo.id) || subtaskMatch;
 
     const summary = li.querySelector('.subtask-summary');
     summary.hidden = subtasks.length === 0;
-    summary.textContent = `단계 ${done}/${subtasks.length}`;
+    summary.textContent = `${unit} ${done}/${subtasks.length}`;
     summary.classList.toggle('all-done', subtasks.length > 0 && done === subtasks.length);
     summary.classList.toggle('has-match', subtaskMatch);
     summary.setAttribute('aria-expanded', String(isOpen));
-    summary.setAttribute('aria-label', `단계 ${subtasks.length}개 중 ${done}개 완료, ${isOpen ? '접기' : '펼치기'}`);
+    summary.setAttribute('aria-label', `${unit} ${subtasks.length}개 중 ${done}개 완료, ${isOpen ? '접기' : '펼치기'}`);
     const button = li.querySelector('.subtask-btn');
     button.setAttribute('aria-expanded', String(isOpen));
-    button.setAttribute('aria-label', `‘${todo.title}’ 단계 나누기`);
+    button.setAttribute('aria-label', group ? `‘${todo.title}’ 액션 아이템 펼치기` : `‘${todo.title}’ 단계 나누기`);
+    button.title = group ? '액션 아이템' : '단계 나누기';
 
     const panel = li.querySelector('.subtasks');
     panel.hidden = !isOpen;
@@ -435,10 +474,17 @@
       item.querySelector('.subtask-toggle').checked = subtask.completed;
       setHighlighted(item.querySelector('.subtask-text'), subtask.title);
       item.querySelector('.subtask-delete').setAttribute('aria-label', `단계 ‘${subtask.title}’ 삭제`);
+      item.querySelector('.subtask-delete').hidden = group; // 액션 아이템은 회의록에서 고친다
+      updateSubtaskMeta(item, subtask, group);
       if (list.children[index] !== item) list.insertBefore(item, list.children[index] || null);
     });
     for (const item of existing.values()) item.remove();
 
+    if (group) {
+      li.querySelector('.subtask-form').hidden = true;
+      li.querySelector('.subtask-hint').textContent = '액션 아이템의 추가·수정·상태 변경은 회의록에서 할 수 있어요.';
+      return;
+    }
     const full = subtasks.length >= Core.MAX_SUBTASKS;
     li.querySelector('.subtask-form').hidden = full;
     li.querySelector('.subtask-hint').textContent = full
@@ -446,6 +492,50 @@
       : subtasks.length < 2
         ? '큰 일을 2~5개의 작은 단계로 나눠 보세요. 모든 단계를 끝내면 할 일이 완료돼요.'
         : `${Core.MAX_SUBTASKS - subtasks.length}개 더 추가할 수 있어요.`;
+  }
+
+  /** 회의 묶음의 단계(액션 아이템)에 진행 중 · 마감 · 담당자 표시 */
+  function updateSubtaskMeta(item, subtask, group) {
+    let meta = item.querySelector('.subtask-meta');
+    if (!group) {
+      meta?.remove();
+      return;
+    }
+    if (!meta) {
+      meta = document.createElement('span');
+      meta.className = 'subtask-meta';
+      item.querySelector('.subtask-title').append(meta);
+    }
+    const parts = [];
+    if (!subtask.completed && subtask.doing) {
+      const status = document.createElement('span');
+      status.className = 'todo-status';
+      status.textContent = '진행 중';
+      parts.push(status);
+    }
+    if (subtask.dueDate) {
+      const info = Core.describeDue(subtask.dueDate, today, subtask.completed);
+      const due = document.createElement('span');
+      due.className = 'todo-due';
+      due.dataset.tone = info.tone;
+      due.textContent = info.label;
+      due.title = '기한: ' + Core.formatDateLong(subtask.dueDate);
+      parts.push(due);
+    } else if (!subtask.completed) {
+      const due = document.createElement('span');
+      due.className = 'todo-due';
+      due.dataset.tone = 'undecided';
+      due.textContent = '마감 미정';
+      parts.push(due);
+    }
+    if (subtask.assignee) {
+      const who = document.createElement('span');
+      who.className = 'todo-assignee';
+      who.textContent = subtask.assignee;
+      parts.push(who);
+    }
+    meta.replaceChildren(...parts);
+    item.classList.toggle('overdue', !subtask.completed && Boolean(subtask.dueDate) && subtask.dueDate < today);
   }
 
   function setExpanded(id, open) {
@@ -534,7 +624,8 @@
     els.empty.hidden = visibleCount > 0;
     if (visibleCount === 0) els.emptyMessage.textContent = emptyMessage(hasTodos);
 
-    if (archiveView) document.title = `완료한 일 (${stats.completed})`;
+    if (meetingsView) document.title = '회의록';
+    else if (archiveView) document.title = `완료한 일 (${stats.completed})`;
     else document.title = stats.active > 0 ? `(${stats.active}) 할 일` : '할 일';
   }
 
@@ -613,7 +704,7 @@
     if (todo.dueDate) parts.push(`마감 ${Core.describeDue(todo.dueDate, today, true).label}`);
     if (todo.subtasks.length) {
       const done = todo.subtasks.filter((s) => s.completed).length;
-      parts.push(`단계 ${done}/${todo.subtasks.length}`);
+      parts.push(`${Core.isGroup(todo) ? '액션' : '단계'} ${done}/${todo.subtasks.length}`);
     }
     meta.textContent = parts.join(' · ');
     body.append(title, meta);
@@ -742,7 +833,7 @@
     const meta = [];
     meta.push(todo.completed ? '완료' : '진행 중');
     if (todo.dueDate) meta.push(`마감 ${Core.formatDateLong(todo.dueDate)} · ${Core.describeDue(todo.dueDate, today, todo.completed).label}`);
-    if (todo.subtasks.length) meta.push(`단계 ${todo.subtasks.filter((s) => s.completed).length}/${todo.subtasks.length}`);
+    if (todo.subtasks.length) meta.push(`${Core.isGroup(todo) ? '액션' : '단계'} ${todo.subtasks.filter((s) => s.completed).length}/${todo.subtasks.length}`);
     els.memoMeta.textContent = meta.join(' · ');
     // 입력 중인 내용은 덮어쓰지 않는다: 다른 항목을 골랐거나(입력창 비포커스 상태에서) 다른 탭이 바꾼 경우에만 채운다.
     if (memoBoundId !== todo.id || (document.activeElement !== els.memoText && els.memoText.value !== todo.notes)) {
@@ -1588,10 +1679,12 @@
   });
 
   window.addEventListener('hashchange', () => {
-    const next = Core.parseFilter(location.hash);
-    if (next === filter) return;
+    const nextMeetings = isMeetingsHash(location.hash);
+    const next = nextMeetings ? filter : Core.parseFilter(location.hash);
+    if (next === filter && nextMeetings === meetingsView) return;
     if (editingId !== null) finishEditing({ save: true, restoreFocus: false });
     filter = next;
+    meetingsView = nextMeetings;
     render();
   });
 
@@ -1602,6 +1695,7 @@
     if (editingId !== null && !findTodo(editingId)) editingId = null;
     dismissUndo();
     render();
+    notifyChange();
   });
 
   // 편집 중에 페이지를 떠나도 입력한 내용을 저장한다.
@@ -1678,9 +1772,58 @@
     today = now;
     renderToday();
     render();
+    notifyChange();
   }, 60 * 1000);
 
   // ---------------------------------------------------------------- 시작
+
+  // ---------------------------------------------------------------- 회의록 화면(meetings.js)과 주고받는 창구
+
+  window.TodoApp = Object.freeze({
+    storage,
+    getTodos: () => todos,
+    getToday: () => today,
+    /** fn(현재 목록) → 새 목록. 바뀌면 저장·렌더링하고 true. undoMessage를 주면 되돌리기 토스트. */
+    update(fn, undoMessage) {
+      return setTodos(fn(todos), undoMessage);
+    },
+    onChange(listener) {
+      changeListeners.add(listener);
+    },
+    /** 회의 id → 회의명. 회의록이 바뀔 때마다 meetings.js가 알려 준다. */
+    setMeetingTitles(map) {
+      meetingTitles = map;
+      if (!rendering) render();
+    },
+    /** 할 일 화면으로 가서 그 할 일을 골라(메모 열기) 보여 준다. expand면 단계(액션 아이템) 목록도 펼친다. */
+    reveal(id, { expand = false } = {}) {
+      if (!findTodo(id)) return;
+      if (expand) expanded.add(id);
+      if (query) {
+        els.search.value = '';
+        els.searchClear.hidden = true;
+        setQuery('');
+      }
+      // 완료한 일 페이지에서는 완료 항목만, 기한 지남 보기에서는 지난 항목만 보이므로 필요하면 전체로
+      const todo = findTodo(id);
+      if ((filter === 'completed' && !todo.completed) || (filter !== 'completed' && filter !== 'all' && !Core.filterTodos([todo], filter, today).length)) {
+        filter = 'all';
+      }
+      meetingsView = false;
+      location.hash = filter === 'all' ? '#/' : '#/' + filter;
+      selectedId = null;
+      selectTodo(id);
+      requestAnimationFrame(() => {
+        const li = itemEls.get(id);
+        if (!li) return;
+        li.scrollIntoView({ block: 'center', behavior: reducedMotion.matches ? 'auto' : 'smooth' });
+        li.classList.remove('just-added');
+        void li.offsetWidth;
+        li.classList.add('just-added');
+        setTimeout(() => li.classList.remove('just-added'), 1600);
+      });
+    },
+  });
 
   renderToday();
   buildCalendarGrid();

@@ -8,8 +8,14 @@
  * Todo 형태: {
  *   id: string, title: string, completed: boolean, dueDate: string|null, createdAt: number,
  *   subtasks: Array<{ id: string, title: string, completed: boolean }>,  // 최대 MAX_SUBTASKS개
+ *     // 회의 묶음(meetingId가 있는 할 일)의 단계는 액션 아이템이다: 최대 MAX_GROUP_SUBTASKS개,
+ *     // 선택 필드 doing(진행 중)·dueDate(기한)·assignee(담당자)를 더 가진다. 단계 id = 액션 아이템 id.
  *   completedAt: number|null,  // 완료한 시각(ms). 미완료면 null, 이전 버전 데이터의 완료 항목도 null
- *   notes: string  // 상세 메모(최대 MAX_NOTES_LENGTH자)
+ *   notes: string,  // 상세 메모(최대 MAX_NOTES_LENGTH자)
+ *   doing: boolean,  // 진행 중 표시(완료면 항상 false). 상태: 미완(todo) / 진행(doing) / 완료(done)
+ *   meetingId: string|null,  // 회의 묶음이면 출처 회의 id (액션 아이템들이 단계로 들어 있다)
+ *   actionId: string|null,  // (이전 버전) 액션 아이템 하나를 할 일 하나로 만들던 때의 액션 id
+ *   assignee: string  // 담당자(회의록 액션 아이템에서 옴, 최대 MAX_ASSIGNEE_LENGTH자)
  * }
  * dueDate는 로컬 날짜 'YYYY-MM-DD' 문자열(시간대 영향 없음)이며, 같은 형식끼리는 문자열 비교로 선후를 알 수 있다.
  */
@@ -20,6 +26,10 @@
   const MAX_SUBTASKS = 5;
   const MAX_SUBTASK_TITLE_LENGTH = 100;
   const MAX_NOTES_LENGTH = 5000;
+  const MAX_ASSIGNEE_LENGTH = 100;
+  const MAX_GROUP_SUBTASKS = 50; // 회의 묶음의 액션 아이템 수
+  const MAX_GROUP_SUBTASK_TITLE_LENGTH = 300;
+  const STATUSES = Object.freeze(['todo', 'doing', 'done']);
   const FILTERS = Object.freeze(['all', 'active', 'completed', 'overdue']);
   const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
   const DAY_MS = 24 * 60 * 60 * 1000;
@@ -142,7 +152,15 @@
       notes: '',
       createdAt: options.now ?? Date.now(),
       subtasks: [],
+      doing: options.status === 'doing',
+      meetingId: typeof options.meetingId === 'string' && options.meetingId ? options.meetingId : null,
+      actionId: typeof options.actionId === 'string' && options.actionId ? options.actionId : null,
+      assignee: normalizeTitle(options.assignee, MAX_ASSIGNEE_LENGTH),
     };
+    if (options.status === 'done') {
+      todo.completed = true;
+      todo.completedAt = todo.createdAt;
+    }
     return [todo, ...todos];
   }
 
@@ -161,17 +179,150 @@
   /** 완료 상태를 바꾸며 완료 시각을 함께 기록(완료)하거나 지운다(미완료). 상태가 같으면 그대로. */
   function withCompleted(todo, completed, now) {
     if (todo.completed === completed) return todo;
-    return { ...todo, completed, completedAt: completed ? now : null };
+    return { ...todo, completed, completedAt: completed ? now : null, doing: false };
+  }
+
+  /** 상태: 'todo'(미완) | 'doing'(진행) | 'done'(완료) */
+  function getStatus(todo) {
+    if (todo.completed) return 'done';
+    return todo.doing ? 'doing' : 'todo';
+  }
+
+  /** 상태를 바꾼다. 완료로 바꾸면 완료 시각을 기록하고, 완료에서 벗어나면 지운다. 같으면 그대로. */
+  function setStatus(todos, id, status, now = Date.now()) {
+    if (!STATUSES.includes(status)) return todos;
+    return updateById(todos, id, (todo) => {
+      if (getStatus(todo) === status) return todo;
+      const next = withCompleted(todo, status === 'done', now);
+      return { ...next, doing: status === 'doing' };
+    });
   }
 
   function toggleTodo(todos, id, now = Date.now()) {
-    return updateById(todos, id, (todo) => withCompleted(todo, !todo.completed, now));
+    return updateById(todos, id, (todo) => setTodoCompleted(todo, !todo.completed, now));
   }
 
   /** 모든 항목의 완료 상태를 completed로 맞춘다. */
   function toggleAll(todos, completed, now = Date.now()) {
     if (todos.every((todo) => todo.completed === completed)) return todos;
-    return todos.map((todo) => withCompleted(todo, completed, now));
+    return todos.map((todo) => setTodoCompleted(todo, completed, now));
+  }
+
+  /**
+   * 할 일 자체를 완료/미완료로. 회의 묶음은 단계(액션 아이템)도 함께 바꾼다:
+   * 묶음을 완료하면 모든 액션이 완료, 완료를 풀면 모든 액션이 미완으로 돌아간다.
+   */
+  function setTodoCompleted(todo, completed, now) {
+    if (todo.completed === completed) return todo;
+    if (!isGroup(todo) || !todo.subtasks.length) return withCompleted(todo, completed, now);
+    const subtasks = todo.subtasks.map((s) => withSubtaskStatus(s, completed ? 'done' : 'todo'));
+    return applyGroupState({ ...todo, subtasks }, now);
+  }
+
+  // ---------------------------------------------------------------- 회의 묶음
+
+  function isGroup(todo) {
+    return typeof todo.meetingId === 'string' && todo.meetingId !== '';
+  }
+
+  /** 단계의 상태: 'todo' | 'doing' | 'done' */
+  function getSubtaskStatus(subtask) {
+    if (subtask.completed) return 'done';
+    return subtask.doing ? 'doing' : 'todo';
+  }
+
+  function withSubtaskStatus(subtask, status) {
+    if (getSubtaskStatus(subtask) === status && (status !== 'done' || !subtask.doing)) return subtask;
+    const next = { ...subtask, completed: status === 'done' };
+    if (status === 'doing' || 'doing' in subtask) next.doing = status === 'doing';
+    return next;
+  }
+
+  /**
+   * 회의 묶음의 상위 상태를 단계로부터 다시 계산한다.
+   *  완료: 액션이 1개 이상이고 모두 완료 · 진행: 완료 전인데 진행 중이거나 끝난 액션이 있음
+   *  마감일: 끝나지 않은 액션 중 가장 이른 기한(없으면 마감 없음)
+   */
+  function applyGroupState(todo, now = Date.now()) {
+    const subtasks = todo.subtasks;
+    const completed = subtasks.length > 0 && subtasks.every((s) => s.completed);
+    const open = subtasks.filter((s) => !s.completed);
+    const dueDates = open.map((s) => s.dueDate).filter(Boolean).sort();
+    let next = withCompleted(todo, completed, now);
+    const doing = !completed && subtasks.some((s) => s.completed || s.doing);
+    const dueDate = dueDates[0] || null;
+    if (next.doing !== doing || next.dueDate !== dueDate) next = { ...next, doing, dueDate };
+    return next;
+  }
+
+  /** 회의 묶음의 단계(액션 아이템) 상태를 바꾼다. 상위 할 일의 완료·진행·마감일도 다시 계산한다. */
+  function setSubtaskStatus(todos, todoId, subtaskId, status, now = Date.now()) {
+    if (!STATUSES.includes(status)) return todos;
+    return updateById(todos, todoId, (todo) => {
+      const index = todo.subtasks.findIndex((s) => s.id === subtaskId);
+      if (index === -1) return todo;
+      const sub = withSubtaskStatus(todo.subtasks[index], status);
+      if (sub === todo.subtasks[index]) return todo;
+      const subtasks = todo.subtasks.map((s, i) => (i === index ? sub : s));
+      return isGroup(todo) ? applyGroupState({ ...todo, subtasks }, now) : { ...todo, subtasks };
+    });
+  }
+
+  /**
+   * 회의록의 액션 아이템으로 회의 묶음 할 일을 만들거나 맞춘다.
+   * group: { todoId, meetingId, title, items: [{ id, title, dueDate, assignee, status }] }
+   * - 묶음이 없으면 목록 맨 앞에 새로 만든다(items의 status를 그대로 쓴다).
+   * - 있으면 제목·액션 내용·기한·담당자를 맞추고, 없어진 액션은 지운다. 이미 있던 액션의 상태는 유지한다.
+   * 바뀐 것이 없으면 원본 배열을 돌려준다.
+   */
+  function syncMeetingGroup(todos, group, now = Date.now()) {
+    const title = normalizeTitle(group.title) || '회의 액션 아이템';
+    const items = (group.items || []).slice(0, MAX_GROUP_SUBTASKS);
+    const current = todos.find((todo) => todo.id === group.todoId);
+    const build = (existing) =>
+      items.map((item) => {
+        const prev = existing ? existing.find((s) => s.id === item.id) : null;
+        const base = prev || withSubtaskStatus({ id: item.id, title: '', completed: false, doing: false }, item.status || 'todo');
+        return {
+          id: item.id,
+          title: normalizeTitle(item.title, MAX_GROUP_SUBTASK_TITLE_LENGTH) || '(내용 없음)',
+          completed: base.completed,
+          doing: !base.completed && base.doing === true,
+          dueDate: normalizeDueDate(item.dueDate),
+          assignee: normalizeTitle(item.assignee, MAX_ASSIGNEE_LENGTH),
+        };
+      });
+    if (!current) {
+      const todo = {
+        id: group.todoId ?? createId(),
+        title,
+        completed: false,
+        completedAt: null,
+        dueDate: null,
+        notes: '',
+        createdAt: now,
+        subtasks: build(null),
+        doing: false,
+        meetingId: group.meetingId,
+        actionId: null,
+        assignee: '',
+      };
+      return [applyGroupState(todo, now), ...todos];
+    }
+    const subtasks = build(current.subtasks);
+    const same =
+      current.title === title &&
+      current.meetingId === group.meetingId &&
+      subtasks.length === current.subtasks.length &&
+      subtasks.every((s, i) => {
+        const c = current.subtasks[i];
+        return c.id === s.id && c.title === s.title && c.completed === s.completed && (c.doing === true) === s.doing &&
+          (c.dueDate || null) === s.dueDate && (c.assignee || '') === s.assignee;
+      });
+    if (same) return todos;
+    return updateById(todos, current.id, (todo) =>
+      applyGroupState({ ...todo, title, meetingId: group.meetingId, subtasks }, now)
+    );
   }
 
   /**
@@ -187,6 +338,7 @@
     }
     if ('dueDate' in changes) patch.dueDate = normalizeDueDate(changes.dueDate);
     if ('notes' in changes) patch.notes = normalizeNotes(changes.notes);
+    if ('assignee' in changes) patch.assignee = normalizeTitle(changes.assignee, MAX_ASSIGNEE_LENGTH);
     return updateById(todos, id, (todo) => {
       const same = Object.keys(patch).every((key) => todo[key] === patch[key]);
       return same ? todo : { ...todo, ...patch };
@@ -269,7 +421,7 @@
   /** 모든 키워드가 제목 또는 단계 중 어딘가에 들어 있으면 true. 키워드가 없으면 항상 true. */
   function matchesQuery(todo, terms) {
     if (!terms.length) return true;
-    const haystack = [todo.title, ...todo.subtasks.map((s) => s.title), todo.notes || '']
+    const haystack = [todo.title, ...todo.subtasks.map((s) => s.title + '\n' + (s.assignee || '')), todo.notes || '', todo.assignee || '']
       .join('\n').normalize('NFC').toLowerCase();
     return terms.every((term) => haystack.includes(term));
   }
@@ -340,7 +492,8 @@
       const index = todo.subtasks.findIndex((s) => s.id === subtaskId);
       if (index === -1) return todo;
       const nowDone = !todo.subtasks[index].completed;
-      const subtasks = todo.subtasks.map((s, i) => (i === index ? { ...s, completed: nowDone } : s));
+      const subtasks = todo.subtasks.map((s, i) => (i === index ? withSubtaskStatus(s, nowDone ? 'done' : 'todo') : s));
+      if (isGroup(todo)) return applyGroupState({ ...todo, subtasks }, now);
       const completed = subtasks.every((s) => s.completed) ? true : nowDone ? todo.completed : false;
       return { ...withCompleted(todo, completed, now), subtasks };
     });
@@ -353,17 +506,25 @@
     });
   }
 
-  function sanitizeSubtasks(value) {
+  function sanitizeSubtasks(value, group = false) {
     if (!Array.isArray(value)) return [];
+    const max = group ? MAX_GROUP_SUBTASKS : MAX_SUBTASKS;
+    const maxTitle = group ? MAX_GROUP_SUBTASK_TITLE_LENGTH : MAX_SUBTASK_TITLE_LENGTH;
     const seen = new Set();
     const subtasks = [];
     for (const item of value) {
-      if (subtasks.length >= MAX_SUBTASKS) break;
+      if (subtasks.length >= max) break;
       if (!item || typeof item !== 'object') continue;
-      const title = normalizeTitle(item.title, MAX_SUBTASK_TITLE_LENGTH);
+      const title = normalizeTitle(item.title, maxTitle);
       if (typeof item.id !== 'string' || !item.id || !title || seen.has(item.id)) continue;
       seen.add(item.id);
-      subtasks.push({ id: item.id, title, completed: item.completed === true });
+      const subtask = { id: item.id, title, completed: item.completed === true };
+      if (group) {
+        subtask.doing = !subtask.completed && item.doing === true;
+        subtask.dueDate = normalizeDueDate(item.dueDate);
+        subtask.assignee = normalizeTitle(item.assignee, MAX_ASSIGNEE_LENGTH);
+      }
+      subtasks.push(subtask);
     }
     return subtasks;
   }
@@ -451,8 +612,13 @@
         dueDate: normalizeDueDate(item.dueDate), // 이전 버전 데이터(필드 없음)는 '마감 없음'
         createdAt: Number.isFinite(item.createdAt) ? item.createdAt : 0,
         completedAt: item.completed === true && Number.isFinite(item.completedAt) ? item.completedAt : null,
-        subtasks: sanitizeSubtasks(item.subtasks),
+        subtasks: sanitizeSubtasks(item.subtasks, typeof item.meetingId === 'string' && item.meetingId !== ''),
         notes: normalizeNotes(item.notes),
+        // 이전 버전 데이터에는 아래 필드가 없다: 미완 · 회의 연결 없음 · 담당자 없음
+        doing: item.completed !== true && item.doing === true,
+        meetingId: typeof item.meetingId === 'string' && item.meetingId ? item.meetingId : null,
+        actionId: typeof item.actionId === 'string' && item.actionId ? item.actionId : null,
+        assignee: normalizeTitle(item.assignee, MAX_ASSIGNEE_LENGTH),
       });
     }
     return todos;
@@ -487,6 +653,15 @@
     FILTERS,
     addDays,
     MAX_NOTES_LENGTH,
+    MAX_ASSIGNEE_LENGTH,
+    STATUSES,
+    MAX_GROUP_SUBTASKS,
+    getStatus,
+    setStatus,
+    isGroup,
+    getSubtaskStatus,
+    setSubtaskStatus,
+    syncMeetingGroup,
     normalizeNotes,
     addMonths,
     monthGrid,
