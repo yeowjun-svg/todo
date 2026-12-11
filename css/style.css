@@ -4414,3 +4414,50 @@ body.jr-dragging * {
 .sync-dialog .btn-secondary {
   min-height: 36px;
 }
+
+.sync-backup {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.sync-backup-title {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.sync-backup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.sync-backup-confirm {
+  margin-top: 12px;
+}
+
+.sync-backup-summary {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.sync-backup-confirm .mt-dialog-list {
+  background: var(--accent-soft);
+}
+
+.sync-backup-status {
+  margin: 8px 0 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.sync-backup-status:empty {
+  display: none;
+}
+
+.sync-backup-status.is-error {
+  color: var(--danger);
+}

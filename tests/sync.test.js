@@ -209,6 +209,55 @@
     assertEqual(S.splitKey('journal-template:template'), { kind: 'journal-template', id: 'template' });
   });
 
+  // ---------------------------------------------------------------- 전체 백업
+
+  const BK = window.BackupCore;
+
+  test('BackupCore: 백업 → 불러오기 왕복', () => {
+    const r = raws({
+      todos: [todo('a', 'A')],
+      meetings: [{ id: 'm', title: 'M' }],
+      journal: { version: 1, entries: { '2026-12-11': { date: '2026-12-11', blocks: [] } }, template: null },
+    });
+    const backup = BK.buildBackup(r, Date.UTC(2026, 11, 11));
+    assertEqual([backup.app, backup.version, backup.exportedAt], ['todo-app', 1, '2026-12-11T00:00:00.000Z']);
+    const parsed = BK.parseBackup(JSON.stringify(backup));
+    const plan = BK.planMerge(raws(), parsed.raws);
+    assertEqual(plan.total, 3);
+    const after = S.applyChanges(raws(), plan.changes).raws;
+    assertEqual(JSON.parse(after.todos).map((t) => t.title), ['A']);
+    assertEqual(JSON.parse(after.meetings).map((m) => m.title), ['M']);
+    assertEqual(Object.keys(JSON.parse(after.journal).entries), ['2026-12-11']);
+  });
+
+  test('BackupCore: 합칠 때 추가·바꿈만 세고, 이 기기에만 있는 항목은 둔다', () => {
+    const local = raws({ todos: [todo('a', 'A'), todo('b', 'B'), todo('only', '여기만')] });
+    const incoming = raws({ todos: [todo('a', 'A'), todo('b', 'B 고침'), todo('c', 'C')] });
+    const plan = BK.planMerge(local, incoming);
+    assertEqual(plan.counts.todos, { added: 1, replaced: 1 });
+    assertEqual(BK.describe(plan.counts), ['할 일: 1건 추가, 1건 바꿈']);
+    assert(!plan.changes.some((c) => c.key === 'meta:todo-order'), '이 기기 순서는 그대로');
+    const after = JSON.parse(S.applyChanges(local, plan.changes).raws.todos);
+    assertEqual(after.map((t) => t.title), ['A', 'B 고침', '여기만', 'C']);
+    assertEqual(BK.planMerge(raws({ todos: after }), incoming).total, 0, '두 번 불러와도 그대로');
+  });
+
+  test('BackupCore: 잘못된 파일은 알아듣기 쉬운 메시지', () => {
+    const message = (text) => {
+      try {
+        BK.parseBackup(text);
+        return '';
+      } catch (error) {
+        return error.message;
+      }
+    };
+    assert(message('{깨짐').includes('JSON'), 'JSON 아님');
+    assert(message('[]').includes('형식'), '배열');
+    assert(message(JSON.stringify({ app: 'todo-journal', version: 1 })).includes('일기 탭'), '일기 백업');
+    assert(message(JSON.stringify({ app: 'todo-app', version: 9 })).includes('새로운 버전'), '새 버전');
+    assert(BK.fileName(new Date(2026, 11, 1)) === '할일앱-전체백업-2026-12-01.json');
+  });
+
   // ---------------------------------------------------------------- 결과 표시
 
   const failed = results.filter((r) => !r.ok);

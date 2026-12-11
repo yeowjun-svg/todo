@@ -39,6 +39,15 @@
     detail: byId('sync-detail'),
     now: byId('sync-now'),
     logout: byId('sync-logout'),
+    backupExport: byId('backup-export'),
+    backupImport: byId('backup-import'),
+    backupFile: byId('backup-file'),
+    backupConfirm: byId('backup-confirm'),
+    backupSummary: byId('backup-summary'),
+    backupLines: byId('backup-lines'),
+    backupCancel: byId('backup-cancel'),
+    backupApply: byId('backup-apply'),
+    backupStatus: byId('backup-status'),
   };
   if (!els.button || !S) return;
 
@@ -439,6 +448,101 @@
   els.logout.addEventListener('click', () => {
     signOut();
     els.dialog.close();
+  });
+
+  // ---------------------------------------------------------------- 전체 백업·옮기기
+
+  const B = window.BackupCore;
+  let pendingImport = null;
+
+  function backupStatus(text, isError = false) {
+    els.backupStatus.textContent = text;
+    els.backupStatus.classList.toggle('is-error', isError);
+  }
+
+  function hideConfirm() {
+    pendingImport = null;
+    els.backupConfirm.hidden = true;
+    els.backupLines.replaceChildren();
+  }
+
+  els.backupExport.addEventListener('click', () => {
+    if (!storage) {
+      backupStatus('이 브라우저에서는 저장소를 쓸 수 없어요.', true);
+      return;
+    }
+    const backup = B.buildBackup(readRaws());
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = B.fileName();
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const days = backup.journal && backup.journal.entries ? Object.keys(backup.journal.entries).length : 0;
+    backupStatus(`받았어요 — 할 일 ${backup.todos.length}건, 회의록 ${backup.meetings.length}건, 일기 ${days}일`);
+  });
+
+  els.backupImport.addEventListener('click', () => {
+    hideConfirm();
+    backupStatus('');
+    els.backupFile.value = '';
+    els.backupFile.click();
+  });
+
+  els.backupFile.addEventListener('change', async () => {
+    const file = els.backupFile.files && els.backupFile.files[0];
+    if (!file) return;
+    try {
+      const parsed = B.parseBackup(await file.text(), {
+        todos: window.TodoCore && window.TodoCore.sanitizeTodos,
+        meetings: window.MeetingCore && window.MeetingCore.sanitizeMeetings,
+        journal: window.JournalCore && window.JournalCore.sanitizeStore,
+      });
+      const plan = B.planMerge(readRaws(), parsed.raws);
+      if (!plan.total) {
+        backupStatus('이미 모두 들어 있어요. 바꿀 것이 없어요.');
+        return;
+      }
+      pendingImport = plan;
+      const when = parsed.exportedAt ? new Date(parsed.exportedAt) : null;
+      els.backupSummary.textContent =
+        (when && !Number.isNaN(when.getTime()) ? timeText(when.getTime()) + '에 받은 백업. ' : '') + '이 기기에 이렇게 합쳐요:';
+      els.backupLines.replaceChildren(
+        ...B.describe(plan.counts).map((line) => {
+          const li = document.createElement('li');
+          li.textContent = line;
+          return li;
+        }),
+      );
+      els.backupConfirm.hidden = false;
+      els.backupApply.focus();
+    } catch (error) {
+      backupStatus(error.message, true);
+    }
+  });
+
+  els.backupCancel.addEventListener('click', () => {
+    hideConfirm();
+    backupStatus('');
+  });
+
+  els.backupApply.addEventListener('click', () => {
+    if (!pendingImport) return;
+    const raws = readRaws();
+    const result = S.applyChanges(raws, pendingImport.changes);
+    writeRaws(result.raws, result.changed);
+    const lines = B.describe(pendingImport.counts);
+    hideConfirm();
+    backupStatus('가져왔어요 — ' + lines.join(' · ') + (session ? '. 곧 다른 기기에도 맞춰져요.' : ''));
+    schedule(300);
+  });
+
+  els.dialog.addEventListener('close', () => {
+    hideConfirm();
+    backupStatus('');
   });
 
   // ---------------------------------------------------------------- 시작

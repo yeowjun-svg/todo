@@ -558,7 +558,7 @@
     </form>
   </dialog>
   <dialog class="mt-dialog sync-dialog" id="sync-dialog" aria-labelledby="sync-dialog-title">
-    <h2 class="mt-dialog-title" id="sync-dialog-title">PC·휴대폰 동기화</h2>
+    <h2 class="mt-dialog-title" id="sync-dialog-title">PC·휴대폰 동기화·백업</h2>
     <div id="sync-off">
       <p class="mt-dialog-message">아직 동기화 서버가 설정되지 않았어요. 지금은 할 일·회의록·일기가 이 기기에만 저장돼요.</p>
       <p class="mt-dialog-message">설정 방법은 <code>docs/sync-setup.md</code>에 있어요.</p>
@@ -588,6 +588,24 @@
         <button class="btn-primary" type="button" data-sync-close>닫기</button>
       </div>
     </div>
+    <section class="sync-backup" aria-labelledby="backup-title">
+      <h3 class="sync-backup-title" id="backup-title">전체 백업·옮기기</h3>
+      <p class="mt-dialog-message">할 일·회의록·일기를 파일 하나로 받거나, 받은 파일을 이 기기에 합쳐요. 이 기기에만 있는 항목은 지우지 않아요.</p>
+      <div class="sync-backup-actions">
+        <button class="btn-small" id="backup-export" type="button">전체 백업 받기</button>
+        <button class="btn-small" id="backup-import" type="button">백업 불러오기</button>
+        <input id="backup-file" type="file" accept=".json,application/json" hidden>
+      </div>
+      <div class="sync-backup-confirm" id="backup-confirm" hidden>
+        <p class="sync-backup-summary" id="backup-summary"></p>
+        <ul class="mt-dialog-list" id="backup-lines"></ul>
+        <div class="mt-dialog-actions">
+          <button class="text-btn" id="backup-cancel" type="button">취소</button>
+          <button class="btn-primary" id="backup-apply" type="button">가져오기</button>
+        </div>
+      </div>
+      <p class="sync-backup-status" id="backup-status" role="status"></p>
+    </section>
   </dialog>
   <div class="toast" id="toast" hidden>
     <span class="toast-message" id="toast-message"></span>
@@ -700,6 +718,7 @@
   <script src="js/journal.js"></script>
   <script src="js/sync-config.js"></script>
   <script src="js/sync-core.js"></script>
+  <script src="js/backup-core.js"></script>
   <script src="js/sync.js"></script>
 </body>
 </html>

@@ -20,6 +20,7 @@ python -m http.server 8000
 - Supabase(무료 클라우드 DB)에 로그인하면 할 일·회의록·일기가 여러 기기에서 자동으로 맞춰집니다. 설정 방법은 [docs/sync-setup.md](docs/sync-setup.md).
 - 고친 내용은 몇 초 안에 올라가고, 다른 기기는 앱을 열 때·다시 볼 때·30초마다 받아 옵니다. 인터넷이 끊겨도 그대로 쓰고, 연결되면 맞춥니다.
 - 항목(할 일 1건, 회의록 1건, 일기 하루치) 단위로 합치며, 같은 항목을 두 기기에서 각각 고쳤다면 나중에 맞춘 쪽이 남습니다.
+- 같은 창의 **전체 백업 받기 / 백업 불러오기**로 할 일·회의록·일기를 파일 하나로 옮길 수 있습니다(예: 파일로 열던 예전 앱 → 인터넷 주소의 앱). 불러오면 백업에만 있는 항목은 추가, 내용이 다른 항목은 백업 쪽으로 바뀌고, 이 기기에만 있는 항목은 그대로 남습니다.
 - `js/sync-config.js`가 비어 있으면 동기화 없이 이 기기에만 저장합니다. 휴대폰에서는 홈 화면에 추가해 앱처럼 쓸 수 있습니다.
 
 ### 일기 (상단 탭 → 일기, `#/journal`)
@@ -111,11 +112,12 @@ js/journal-core.js  일기 순수 로직 — 블록·단축 표기·/ 메뉴 검
 js/journal.js       일기 화면 — 블록 편집기, 달력·검색·백업
 js/sync-config.js   동기화 서버(Supabase) 주소와 공개용 키
 js/sync-core.js     동기화 순수 로직 — 저장소를 항목으로 나누기, 해시 비교, 받기·올리기 계획
-js/sync.js          동기화 — 로그인, 서버와 주고받기, 상태 버튼
+js/sync.js          동기화 — 로그인, 서버와 주고받기, 상태 버튼, 전체 백업·불러오기 창
+js/backup-core.js   전체 백업 순수 로직 — 백업 파일 만들기·검사, 합칠 항목 세기
 tests/index.html    todo-core 단위 테스트 (브라우저로 열면 실행)
 tests/meeting.html  meeting-core · Word 생성 단위 테스트
 tests/journal.html  journal-core 단위 테스트
-tests/sync.html     sync-core 단위 테스트
+tests/sync.html     sync-core · backup-core 단위 테스트
 ```
 
 `app.js`는 `window.TodoApp`으로 할 일 목록을 읽고 바꾸는 창구를 열어 두고, 회의록 화면(`meetings.js`)과 일기 화면(`journal.js`)은 이 창구로만 할 일을 등록하거나 상태를 바꿉니다.
