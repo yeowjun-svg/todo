@@ -47,7 +47,7 @@
     };
   }
 
-  const todo = (id, title, completed = false, dueDate = null, subtasks = [], completedAt = null) => ({ id, title, completed, completedAt, dueDate, createdAt: 1, subtasks, notes: '', doing: false, meetingId: null, actionId: null, assignee: '' });
+  const todo = (id, title, completed = false, dueDate = null, subtasks = [], completedAt = null) => ({ id, title, completed, completedAt, dueDate, createdAt: 1, subtasks, notes: '', doing: false, meetingId: null, actionId: null, assignee: '', journalDate: null });
   const sample = () => [todo('a', '장보기'), todo('b', '운동하기', true), todo('c', '책 읽기')];
 
   // ---------------------------------------------------------------- normalizeTitle
@@ -73,7 +73,7 @@
 
   test('addTodo: 새 항목을 맨 앞에 추가', () => {
     const next = Core.addTodo(sample(), '  빨래  ', { id: 'n', now: 99 });
-    assertEqual(next[0], { id: 'n', title: '빨래', completed: false, completedAt: null, dueDate: null, createdAt: 99, subtasks: [], notes: '', doing: false, meetingId: null, actionId: null, assignee: '' });
+    assertEqual(next[0], { id: 'n', title: '빨래', completed: false, completedAt: null, dueDate: null, createdAt: 99, subtasks: [], notes: '', doing: false, meetingId: null, actionId: null, assignee: '', journalDate: null });
     assertEqual(next.length, 4);
   });
 
@@ -229,10 +229,10 @@
     ];
     raw.push({ id: 'd', title: '마감 있음', dueDate: '2027-01-05' }, { id: 'e', title: '이상한 마감', dueDate: '내일' });
     assertEqual(Core.sanitizeTodos(raw), [
-      { id: 'a', title: '정상', completed: true, completedAt: null, dueDate: null, createdAt: 5, subtasks: [], notes: '', doing: false, meetingId: null, actionId: null, assignee: '' },
-      { id: 'c', title: '필드 누락', completed: false, completedAt: null, dueDate: null, createdAt: 0, subtasks: [], notes: '', doing: false, meetingId: null, actionId: null, assignee: '' },
-      { id: 'd', title: '마감 있음', completed: false, completedAt: null, dueDate: '2027-01-05', createdAt: 0, subtasks: [], notes: '', doing: false, meetingId: null, actionId: null, assignee: '' },
-      { id: 'e', title: '이상한 마감', completed: false, completedAt: null, dueDate: null, createdAt: 0, subtasks: [], notes: '', doing: false, meetingId: null, actionId: null, assignee: '' },
+      { id: 'a', title: '정상', completed: true, completedAt: null, dueDate: null, createdAt: 5, subtasks: [], notes: '', doing: false, meetingId: null, actionId: null, assignee: '', journalDate: null },
+      { id: 'c', title: '필드 누락', completed: false, completedAt: null, dueDate: null, createdAt: 0, subtasks: [], notes: '', doing: false, meetingId: null, actionId: null, assignee: '', journalDate: null },
+      { id: 'd', title: '마감 있음', completed: false, completedAt: null, dueDate: '2027-01-05', createdAt: 0, subtasks: [], notes: '', doing: false, meetingId: null, actionId: null, assignee: '', journalDate: null },
+      { id: 'e', title: '이상한 마감', completed: false, completedAt: null, dueDate: null, createdAt: 0, subtasks: [], notes: '', doing: false, meetingId: null, actionId: null, assignee: '', journalDate: null },
     ]);
     assertEqual(Core.sanitizeTodos({ not: 'array' }), []);
   });

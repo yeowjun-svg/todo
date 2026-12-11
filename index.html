@@ -57,6 +57,7 @@
       <nav class="view-tabs" aria-label="화면 전환">
         <a class="view-tab" data-view="todos" href="#/">할 일</a>
         <a class="view-tab" data-view="meetings" href="#/meetings">회의록</a>
+        <a class="view-tab" data-view="journal" href="#/journal">일기</a>
       </nav>
     </header>
 
@@ -384,6 +385,122 @@
       </form>
     </section>
 
+    <!-- 일기: 날짜별 한 페이지(#/journal/YYYY-MM-DD), 양식 편집(#/journal/template) -->
+    <section class="journal" id="journal" aria-label="일기" hidden>
+      <p class="notice" id="jr-storage-warning" role="alert" hidden>
+        브라우저 저장소를 사용할 수 없어 일기가 저장되지 않아요.
+      </p>
+      <div class="jr-layout">
+        <div class="jr-main">
+          <!-- 검색 결과 · 모아 보기 -->
+          <section class="card jr-results" id="jr-results" aria-labelledby="jr-results-title" hidden>
+            <div class="jr-results-head">
+              <h2 class="jr-results-title" id="jr-results-title"></h2>
+              <button class="text-btn" id="jr-results-close" type="button">닫기</button>
+            </div>
+            <ol class="jr-results-list" id="jr-results-list"></ol>
+            <p class="mt-empty" id="jr-results-empty" hidden></p>
+          </section>
+
+          <article class="card jr-page" id="jr-page" aria-labelledby="jr-date-title">
+            <div class="jr-page-bar">
+              <button class="cal-nav-btn" id="jr-prev-day" type="button" aria-label="전날 일기">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                     stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg>
+              </button>
+              <div class="jr-date-wrap">
+                <h2 class="jr-date-title" id="jr-date-title" tabindex="-1"></h2>
+                <p class="jr-date-sub"><span id="jr-date-sub"></span>
+                  <span class="mt-save-status jr-save-status" id="jr-save-status" role="status" aria-live="polite"></span></p>
+              </div>
+              <button class="cal-nav-btn" id="jr-next-day" type="button" aria-label="다음 날 일기">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                     stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 18l6-6-6-6"/></svg>
+              </button>
+            </div>
+
+            <div class="jr-start" id="jr-start" hidden>
+              <p>이 날의 일기가 아직 없어요.</p>
+              <div class="jr-start-actions">
+                <button class="btn-primary" id="jr-start-template" type="button">양식으로 시작</button>
+                <button class="btn-secondary" id="jr-start-blank" type="button">빈 페이지로 시작</button>
+              </div>
+            </div>
+
+            <div class="jr-blocks" id="jr-blocks" hidden></div>
+
+            <div class="jr-page-foot" id="jr-page-foot" hidden>
+              <p class="jr-help">
+                <kbd>/</kbd> 블록 메뉴 · <code>#</code> 제목 · <code>-</code> 목록 · <code>[]</code> 할 일 · <code>&gt;</code> 인용 ·
+                <kbd>Shift</kbd>+<kbd>Enter</kbd> 줄바꿈 · <kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd> 블록 옮기기
+              </p>
+              <button class="text-btn danger" id="jr-delete" type="button">이 날 일기 삭제</button>
+            </div>
+          </article>
+        </div>
+
+        <aside class="jr-side" aria-label="일기 목록과 도구">
+          <section class="card jr-cal" aria-labelledby="jr-cal-title">
+            <div class="cal-head">
+              <h2 class="panel-title cal-title" id="jr-cal-title" aria-live="polite"></h2>
+              <div class="cal-nav">
+                <button class="cal-nav-btn" id="jr-cal-prev" type="button" aria-label="이전 달">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                       stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg>
+                </button>
+                <button class="cal-today-btn" id="jr-cal-today" type="button">오늘</button>
+                <button class="cal-nav-btn" id="jr-cal-next" type="button" aria-label="다음 달">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                       stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 18l6-6-6-6"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="cal-weekdays" aria-hidden="true">
+              <span class="sun">일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span class="sat">토</span>
+            </div>
+            <div class="jr-cal-grid" id="jr-cal-grid"></div>
+            <p class="jr-cal-count" id="jr-cal-count"></p>
+          </section>
+
+          <section class="card jr-tools" aria-label="찾기와 모아 보기">
+            <div class="search jr-search" role="search">
+              <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                   stroke-linecap="round" aria-hidden="true" focusable="false">
+                <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+              </svg>
+              <label class="visually-hidden" for="jr-search-input">일기 검색</label>
+              <input class="search-input" id="jr-search-input" type="search" placeholder="일기 검색"
+                     autocomplete="off" enterkeyhint="search">
+            </div>
+            <label class="jr-collect">
+              <span>모아 보기</span>
+              <select id="jr-collect-select">
+                <option value="">제목을 고르세요</option>
+              </select>
+            </label>
+            <h3 class="jr-side-title">최근 일기</h3>
+            <ul class="jr-recent" id="jr-recent"></ul>
+            <p class="jr-recent-empty" id="jr-recent-empty" hidden>아직 쓴 일기가 없어요.</p>
+          </section>
+
+          <section class="card jr-tools" aria-label="양식과 백업">
+            <a class="text-btn jr-tool-link" id="jr-template-link" href="#/journal/template">일기 양식 고치기</a>
+            <div class="jr-backup">
+              <button class="btn-small" id="jr-export-json" type="button">JSON으로 백업</button>
+              <button class="btn-small" id="jr-export-md" type="button">마크다운으로 내보내기</button>
+              <button class="btn-small" id="jr-import" type="button">백업 불러오기</button>
+              <input id="jr-import-file" type="file" accept=".json,application/json" hidden>
+            </div>
+            <p class="jr-help">일기는 이 브라우저에만 저장돼요. 가끔 백업해 두세요.</p>
+          </section>
+        </aside>
+      </div>
+
+      <!-- '/' 메뉴와 블록 메뉴 -->
+      <div class="jr-menu" id="jr-slash" role="listbox" aria-label="블록 종류" hidden></div>
+      <div class="jr-menu" id="jr-block-menu" role="menu" aria-label="블록 메뉴" hidden></div>
+    </section>
+
     <p class="hint hint-pointer">더블클릭으로 수정 · 좌우로 끌어서 완료/미루기·삭제 · 위아래로 끌어서 순서 변경 (<kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd>)</p>
     <p class="hint hint-touch">오른쪽으로 밀면 완료 · 왼쪽으로 밀면 미루기·삭제 · 길게 눌러 끌면 순서 변경</p>
   </div>
@@ -464,6 +581,7 @@
               <span class="todo-memo" hidden>메모</span>
               <span class="todo-assignee" hidden></span>
               <a class="todo-meeting" hidden></a>
+              <a class="todo-journal" hidden></a>
               <button class="subtask-summary" type="button" aria-expanded="false" hidden></button>
             </div>
           </div>
@@ -536,7 +654,9 @@
   <script src="js/meeting-core.js"></script>
   <script src="js/docx-template.js"></script>
   <script src="js/docx-export.js"></script>
+  <script src="js/journal-core.js"></script>
   <script src="js/app.js"></script>
   <script src="js/meetings.js"></script>
+  <script src="js/journal.js"></script>
 </body>
 </html>

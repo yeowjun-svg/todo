@@ -15,7 +15,8 @@
  *   doing: boolean,  // 진행 중 표시(완료면 항상 false). 상태: 미완(todo) / 진행(doing) / 완료(done)
  *   meetingId: string|null,  // 회의 묶음이면 출처 회의 id (액션 아이템들이 단계로 들어 있다)
  *   actionId: string|null,  // (이전 버전) 액션 아이템 하나를 할 일 하나로 만들던 때의 액션 id
- *   assignee: string  // 담당자(회의록 액션 아이템에서 옴, 최대 MAX_ASSIGNEE_LENGTH자)
+ *   assignee: string,  // 담당자(회의록 액션 아이템에서 옴, 최대 MAX_ASSIGNEE_LENGTH자)
+ *   journalDate: string|null  // 일기의 계획 블록에서 등록됐으면 그 일기 날짜 'YYYY-MM-DD'
  * }
  * dueDate는 로컬 날짜 'YYYY-MM-DD' 문자열(시간대 영향 없음)이며, 같은 형식끼리는 문자열 비교로 선후를 알 수 있다.
  */
@@ -156,6 +157,7 @@
       meetingId: typeof options.meetingId === 'string' && options.meetingId ? options.meetingId : null,
       actionId: typeof options.actionId === 'string' && options.actionId ? options.actionId : null,
       assignee: normalizeTitle(options.assignee, MAX_ASSIGNEE_LENGTH),
+      journalDate: normalizeDueDate(options.journalDate),
     };
     if (options.status === 'done') {
       todo.completed = true;
@@ -339,6 +341,7 @@
     if ('dueDate' in changes) patch.dueDate = normalizeDueDate(changes.dueDate);
     if ('notes' in changes) patch.notes = normalizeNotes(changes.notes);
     if ('assignee' in changes) patch.assignee = normalizeTitle(changes.assignee, MAX_ASSIGNEE_LENGTH);
+    if ('journalDate' in changes) patch.journalDate = normalizeDueDate(changes.journalDate);
     return updateById(todos, id, (todo) => {
       const same = Object.keys(patch).every((key) => todo[key] === patch[key]);
       return same ? todo : { ...todo, ...patch };
@@ -619,6 +622,7 @@
         meetingId: typeof item.meetingId === 'string' && item.meetingId ? item.meetingId : null,
         actionId: typeof item.actionId === 'string' && item.actionId ? item.actionId : null,
         assignee: normalizeTitle(item.assignee, MAX_ASSIGNEE_LENGTH),
+        journalDate: normalizeDueDate(item.journalDate), // 일기 연결 없음이면 null
       });
     }
     return todos;

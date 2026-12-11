@@ -13,6 +13,7 @@
   const UNDO_TIMEOUT_MS = 6000;
   const UNDO_SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘Z' : 'Ctrl+Z';
   const FILTER_LABELS = { all: '전체', active: '진행 중', completed: '완료', overdue: '기한 지남' };
+  const SECTION_TITLES = { meetings: '회의록', journal: '일기' };
 
   const byId = (id) => document.getElementById(id);
   const els = {
@@ -77,6 +78,7 @@
     calAdd: byId('cal-add'),
     subtaskTemplate: byId('subtask-template'),
     meetings: byId('meetings'),
+    journal: byId('journal'),
     viewTabs: Array.from(document.querySelectorAll('.view-tab')),
   };
 
@@ -114,7 +116,7 @@
   let skipFlip = false; // 끌어서 놓을 때는 자체 애니메이션을 쓰므로 FLIP 생략
   let openSwipeLi = null; // 왼쪽으로 밀어 버튼이 열린 항목
   let suppressClick = false; // 스와이프 직후 따라오는 click 무시
-  let meetingsView = isMeetingsHash(location.hash); // 회의록 화면(#/meetings…)인지
+  let sectionView = sectionOfHash(location.hash); // 'meetings'(#/meetings…) | 'journal'(#/journal…) | null(할 일)
   let meetingTitles = new Map(); // 회의 id → 회의명(할 일의 '출처 회의' 배지에 쓴다) — meetings.js가 채운다
   const changeListeners = new Set(); // 할 일 목록이 바뀌면 알림 받을 곳(회의록 화면)
 
@@ -148,8 +150,9 @@
     for (const listener of changeListeners) listener(todos);
   }
 
-  function isMeetingsHash(hash) {
-    return /^#\/meetings(\/|$)/.test(String(hash || ''));
+  function sectionOfHash(hash) {
+    const match = /^#\/(meetings|journal)(\/|$)/.exec(String(hash || ''));
+    return match ? match[1] : null;
   }
 
   function loadSortMode() {
@@ -209,14 +212,15 @@
     rendering = true;
     try {
       // '완료' 현황은 별도 페이지(완료한 일)로 보여 준다.
-      const archiveView = filter === 'completed' && !meetingsView;
-      document.body.dataset.view = meetingsView ? 'meetings' : archiveView ? 'archive' : 'list';
-      els.mainCard.hidden = archiveView || meetingsView;
+      const archiveView = filter === 'completed' && !sectionView;
+      document.body.dataset.view = sectionView || (archiveView ? 'archive' : 'list');
+      els.mainCard.hidden = archiveView || sectionView !== null;
       els.archive.hidden = !archiveView;
-      els.meetings.hidden = !meetingsView;
-      els.appTitle.textContent = meetingsView ? '회의록' : archiveView ? '완료한 일' : '할 일';
+      els.meetings.hidden = sectionView !== 'meetings';
+      els.journal.hidden = sectionView !== 'journal';
+      els.appTitle.textContent = SECTION_TITLES[sectionView] || (archiveView ? '완료한 일' : '할 일');
       for (const tab of els.viewTabs) {
-        const active = (tab.dataset.view === 'meetings') === meetingsView;
+        const active = tab.dataset.view === (sectionView || 'todos');
         if (active) tab.setAttribute('aria-current', 'page');
         else tab.removeAttribute('aria-current');
       }
@@ -396,6 +400,15 @@
       meetingLink.textContent = meetingTitle || '제목 없는 회의';
       meetingLink.title = '출처 회의록 열기';
       meetingLink.setAttribute('aria-label', `출처 회의: ${meetingTitle || '제목 없는 회의'}`);
+    }
+    const journalLink = li.querySelector('.todo-journal');
+    journalLink.hidden = !todo.journalDate;
+    if (todo.journalDate) {
+      const label = Core.describeDue(todo.journalDate, today, true).label + ' 일기';
+      journalLink.href = '#/journal/' + todo.journalDate;
+      journalLink.textContent = label;
+      journalLink.title = '이 계획을 적은 일기 열기';
+      journalLink.setAttribute('aria-label', `출처: ${label}`);
     }
     li.querySelector('.memo-btn').setAttribute('aria-label', `‘${todo.title}’ 메모${todo.notes ? ' (작성됨)' : ''}`);
     li.querySelector('.memo-btn').classList.toggle('has-notes', Boolean(todo.notes));
@@ -624,7 +637,7 @@
     els.empty.hidden = visibleCount > 0;
     if (visibleCount === 0) els.emptyMessage.textContent = emptyMessage(hasTodos);
 
-    if (meetingsView) document.title = '회의록';
+    if (sectionView) document.title = SECTION_TITLES[sectionView];
     else if (archiveView) document.title = `완료한 일 (${stats.completed})`;
     else document.title = stats.active > 0 ? `(${stats.active}) 할 일` : '할 일';
   }
@@ -1620,7 +1633,7 @@
       (event.key === 'z' || event.key === 'Z' || event.code === 'KeyZ');
     if (!isUndoKey) return;
     // 글자가 들어 있는 입력창에서는 브라우저 기본 '입력 취소'를 그대로 둔다.
-    if (isTextField(event.target) && event.target.value !== '') return;
+    if ((isTextField(event.target) && event.target.value !== '') || event.target.isContentEditable) return;
     event.preventDefault();
     performUndo();
   });
@@ -1650,6 +1663,7 @@
     const slash = event.key === '/' && !inField && !event.ctrlKey && !event.metaKey && !event.altKey;
     const cmdK = (event.ctrlKey || event.metaKey) && (event.key === 'k' || event.key === 'K');
     if (!slash && !cmdK) return;
+    if (sectionView) return; // 회의록·일기 화면에는 할 일 검색창이 없다
     event.preventDefault();
     els.search.focus();
     els.search.select();
@@ -1679,12 +1693,12 @@
   });
 
   window.addEventListener('hashchange', () => {
-    const nextMeetings = isMeetingsHash(location.hash);
-    const next = nextMeetings ? filter : Core.parseFilter(location.hash);
-    if (next === filter && nextMeetings === meetingsView) return;
+    const nextSection = sectionOfHash(location.hash);
+    const next = nextSection ? filter : Core.parseFilter(location.hash);
+    if (next === filter && nextSection === sectionView) return;
     if (editingId !== null) finishEditing({ save: true, restoreFocus: false });
     filter = next;
-    meetingsView = nextMeetings;
+    sectionView = nextSection;
     render();
   });
 
@@ -1809,7 +1823,7 @@
       if ((filter === 'completed' && !todo.completed) || (filter !== 'completed' && filter !== 'all' && !Core.filterTodos([todo], filter, today).length)) {
         filter = 'all';
       }
-      meetingsView = false;
+      sectionView = null;
       location.hash = filter === 'all' ? '#/' : '#/' + filter;
       selectedId = null;
       selectTodo(id);
