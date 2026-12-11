@@ -9,6 +9,6 @@
  * 설정 방법은 docs/sync-setup.md 참고.
  */
 window.SYNC_CONFIG = {
-  url: '(https://phortlwnwrojrpapqvdk.supabase.co)',
+  url: 'https://phortlwnwrojrpapqvdk.supabase.co',
   anonKey: 'sb_publishable_80o49GIEBWubAsOxC-LRBg_eEb-6EZ4'
 };

@@ -1,0 +1,23 @@
+# 개인 데이터는 저장소에 올리지 않는다 (저장소가 공개됨)
+# 일기·할 일 백업, 내보낸 문서
+*.json
+*.md.bak
+*.docx
+*.doc
+*.hwp
+*.pdf
+*.txt
+# 앱에서 내보낸 마크다운(일기-*.md 등). 문서는 docs/와 README.md만 올린다.
+/*.md
+!/README.md
+
+# 비밀 키를 담을 수 있는 파일
+.env
+.env.*
+*.local.js
+
+# 편집기·OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
