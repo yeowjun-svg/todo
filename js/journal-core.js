@@ -405,6 +405,50 @@
     return results;
   }
 
+  /**
+   * 제목 heading 아래에 글머리 기호 줄을 덧붙인다(그 구역에 이미 같은 글이 있으면 건너뛴다).
+   * 구역 안의 빈 글머리·텍스트 블록(양식의 자리 표시)은 치운다. 제목이 없으면 맨 끝에 제목 2와 함께 만든다.
+   * 결과: { blocks, added } — 덧붙인 것이 없으면 blocks는 입력 그대로.
+   */
+  function appendToSection(blocks, heading, texts) {
+    const items = texts.map(clampText).map((t) => t.trim()).filter(Boolean);
+    let start = -1;
+    let end = blocks.length;
+    let level = 0;
+    for (let i = 0; i < blocks.length; i += 1) {
+      const block = blocks[i];
+      if (!isHeading(block.type)) continue;
+      if (start === -1) {
+        if (block.text.trim() === heading) {
+          start = i;
+          level = HEADING_LEVEL[block.type];
+        }
+      } else if (HEADING_LEVEL[block.type] <= level) {
+        end = i;
+        break;
+      }
+    }
+    if (start === -1) {
+      const fresh = Array.from(new Set(items));
+      if (!fresh.length) return { blocks, added: 0 };
+      return { blocks: [...blocks, createBlock('h2', heading), ...fresh.map((t) => createBlock('bullet', t))], added: fresh.length };
+    }
+    const section = blocks.slice(start + 1, end);
+    const have = new Set(section.map((b) => b.text.trim()));
+    const fresh = [];
+    for (const t of items) {
+      if (have.has(t)) continue;
+      have.add(t);
+      fresh.push(t);
+    }
+    if (!fresh.length) return { blocks, added: 0 };
+    const kept = section.filter((b) => !((b.type === 'bullet' || b.type === 'text') && b.text.trim() === ''));
+    return {
+      blocks: [...blocks.slice(0, start + 1), ...kept, ...fresh.map((t) => createBlock('bullet', t)), ...blocks.slice(end)],
+      added: fresh.length,
+    };
+  }
+
   // ---------------------------------------------------------------- 내보내기 · 가져오기
 
   function blocksToMarkdown(blocks) {
@@ -502,6 +546,7 @@
   }
 
   global.JournalCore = Object.freeze({
+    appendToSection,
     VERSION,
     TYPES,
     COMMANDS,

@@ -16,7 +16,10 @@
  *   meetingId: string|null,  // 회의 묶음이면 출처 회의 id (액션 아이템들이 단계로 들어 있다)
  *   actionId: string|null,  // (이전 버전) 액션 아이템 하나를 할 일 하나로 만들던 때의 액션 id
  *   assignee: string,  // 담당자(회의록 액션 아이템에서 옴, 최대 MAX_ASSIGNEE_LENGTH자)
- *   journalDate: string|null  // 일기의 계획 블록에서 등록됐으면 그 일기 날짜 'YYYY-MM-DD'
+ *   journalDate: string|null,  // 일기의 계획 블록에서 등록됐으면 그 일기 날짜 'YYYY-MM-DD'
+ *   tags: string[],  // 프로젝트·분류 태그('#' 없이, 최대 MAX_TAGS개)
+ *   repeat: null | { freq: 'daily'|'weekdays'|'weekly'|'biweekly'|'monthly', day?: 1~31 },  // 반복 규칙(day는 매월의 기준일)
+ *   repeatNextId: string|null  // 반복 할 일을 완료해 만든 다음 회차의 id(완료를 풀면 그 회차를 거둬들인다)
  * }
  * dueDate는 로컬 날짜 'YYYY-MM-DD' 문자열(시간대 영향 없음)이며, 같은 형식끼리는 문자열 비교로 선후를 알 수 있다.
  */
@@ -35,6 +38,10 @@
   const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
   const DAY_MS = 24 * 60 * 60 * 1000;
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+  const MAX_TAGS = 10;
+  const MAX_TAG_LENGTH = 30;
+  const REPEAT_FREQS = Object.freeze(['daily', 'weekdays', 'weekly', 'biweekly', 'monthly']);
+  const REPEAT_LABELS = Object.freeze({ daily: '매일', weekdays: '평일마다', weekly: '매주', biweekly: '격주', monthly: '매월' });
 
   // ---------------------------------------------------------------- 날짜
 
@@ -158,6 +165,9 @@
       actionId: typeof options.actionId === 'string' && options.actionId ? options.actionId : null,
       assignee: normalizeTitle(options.assignee, MAX_ASSIGNEE_LENGTH),
       journalDate: normalizeDueDate(options.journalDate),
+      tags: normalizeTags(options.tags),
+      repeat: normalizeRepeat(options.repeat, options.dueDate),
+      repeatNextId: null,
     };
     if (options.status === 'done') {
       todo.completed = true;
@@ -308,6 +318,10 @@
         meetingId: group.meetingId,
         actionId: null,
         assignee: '',
+        journalDate: null,
+        tags: [],
+        repeat: null,
+        repeatNextId: null,
       };
       return [applyGroupState(todo, now), ...todos];
     }
@@ -342,10 +356,25 @@
     if ('notes' in changes) patch.notes = normalizeNotes(changes.notes);
     if ('assignee' in changes) patch.assignee = normalizeTitle(changes.assignee, MAX_ASSIGNEE_LENGTH);
     if ('journalDate' in changes) patch.journalDate = normalizeDueDate(changes.journalDate);
+    if ('tags' in changes) patch.tags = normalizeTags(changes.tags);
     return updateById(todos, id, (todo) => {
-      const same = Object.keys(patch).every((key) => todo[key] === patch[key]);
-      return same ? todo : { ...todo, ...patch };
+      const p = { ...patch };
+      // 회의 묶음은 반복할 수 없다(액션 아이템이 단계라서)
+      if ('repeat' in changes) {
+        p.repeat = isGroup(todo) ? null : normalizeRepeat(changes.repeat, p.dueDate ?? todo.dueDate);
+      } else if (p.dueDate && p.dueDate !== todo.dueDate && todo.repeat && todo.repeat.freq === 'monthly') {
+        p.repeat = { freq: 'monthly', day: dateParts(p.dueDate).d }; // 매월 기준일을 새 마감일로
+      }
+      const same = Object.keys(p).every((key) => sameValue(todo[key], p[key]));
+      return same ? todo : { ...todo, ...p };
     });
+  }
+
+  /** 문자열·숫자·null은 그대로, 배열·객체는 내용으로 비교한다. */
+  function sameValue(a, b) {
+    if (a === b) return true;
+    if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+    return JSON.stringify(a) === JSON.stringify(b);
   }
 
   /** 제목을 바꾼다. 새 제목이 비어 있으면 해당 항목을 삭제한다. */
@@ -381,6 +410,309 @@
     if (typeof value !== 'string') return '';
     const chars = Array.from(value);
     return chars.length > MAX_NOTES_LENGTH ? chars.slice(0, MAX_NOTES_LENGTH).join('') : value;
+  }
+
+  // ---------------------------------------------------------------- 태그
+
+  /** '#A프로젝트' → 'A프로젝트'. 공백은 없애고 최대 길이로 자른다. 비면 ''. */
+  function normalizeTag(value) {
+    if (typeof value !== 'string') return '';
+    const tag = value.normalize('NFC').replace(/^#+/, '').replace(/[\s,#]+/g, '');
+    return Array.from(tag).slice(0, MAX_TAG_LENGTH).join('');
+  }
+
+  /** 배열 또는 '#A #B, C' 같은 문자열 → 중복 없는 태그 배열(대소문자 무시, 최대 MAX_TAGS개). */
+  function normalizeTags(value) {
+    const list = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[\s,]+/) : [];
+    const seen = new Set();
+    const tags = [];
+    for (const item of list) {
+      const tag = normalizeTag(item);
+      const key = tag.toLowerCase();
+      if (!tag || seen.has(key)) continue;
+      seen.add(key);
+      tags.push(tag);
+      if (tags.length >= MAX_TAGS) break;
+    }
+    return tags;
+  }
+
+  function hasTag(todo, tag) {
+    const key = String(tag).toLowerCase();
+    return (todo.tags || []).some((t) => t.toLowerCase() === key);
+  }
+
+  /** 태그별 현황: [{ tag, total, done, open, overdue }] — 할 일이 많은 태그 먼저, 같으면 이름순. */
+  function tagStats(todos, today) {
+    const map = new Map();
+    for (const todo of todos) {
+      for (const tag of todo.tags || []) {
+        const key = tag.toLowerCase();
+        if (!map.has(key)) map.set(key, { tag, total: 0, done: 0, open: 0, overdue: 0 });
+        const s = map.get(key);
+        s.total += 1;
+        if (todo.completed) s.done += 1;
+        else s.open += 1;
+        if (today && isOverdue(todo, today)) s.overdue += 1;
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.total - a.total || a.tag.localeCompare(b.tag, 'ko'));
+  }
+
+  // ---------------------------------------------------------------- 반복
+
+  function weekdayOf(dateString) {
+    return new Date(dateParts(dateString).utc).getUTCDay();
+  }
+
+  /** y년 m월의 day일. 그 달에 없는 날(31일 등)이면 그 달 마지막 날. */
+  function clampedDate(y, m, day) {
+    const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return `${y}-${String(m).padStart(2, '0')}-${String(Math.min(day, last)).padStart(2, '0')}`;
+  }
+
+  /** 반복 규칙 정리. 매월은 기준일(day)을 기억해 31일 → 2월 28일 → 3월 31일처럼 밀리지 않게 한다. */
+  function normalizeRepeat(value, dueDate) {
+    if (!value) return null;
+    const freq = typeof value === 'string' ? value : value.freq;
+    if (!REPEAT_FREQS.includes(freq)) return null;
+    if (freq !== 'monthly') return { freq };
+    const day = Number.isInteger(value.day) && value.day >= 1 && value.day <= 31
+      ? value.day
+      : normalizeDueDate(dueDate) ? dateParts(dueDate).d : null;
+    return day ? { freq, day } : { freq };
+  }
+
+  function repeatLabel(repeat) {
+    if (!repeat) return '';
+    if (repeat.freq === 'monthly' && repeat.day) return `매월 ${repeat.day}일`;
+    return REPEAT_LABELS[repeat.freq] || '';
+  }
+
+  /** 반복 규칙에 따라 date 다음 회차의 날짜 */
+  function stepRepeat(repeat, date) {
+    switch (repeat.freq) {
+      case 'daily':
+        return addDays(date, 1);
+      case 'weekdays': {
+        let next = addDays(date, 1);
+        while (weekdayOf(next) === 0 || weekdayOf(next) === 6) next = addDays(next, 1);
+        return next;
+      }
+      case 'weekly':
+        return addDays(date, 7);
+      case 'biweekly':
+        return addDays(date, 14);
+      case 'monthly': {
+        const { y, m, d } = dateParts(date);
+        const { year, month } = addMonths(y, m, 1);
+        return clampedDate(year, month, repeat.day || d);
+      }
+      default:
+        return addDays(date, 1);
+    }
+  }
+
+  /**
+   * 반복 할 일을 끝냈을 때 다음 회차의 마감일: 마감일(없으면 오늘)에서 한 회차 뒤로,
+   * 그래도 오늘 이전이면 오늘보다 뒤가 될 때까지 넘긴다(밀린 일을 끝내도 지난 날짜가 생기지 않게).
+   */
+  function nextRepeatDate(repeat, dueDate, today) {
+    const base = normalizeDueDate(dueDate) || today;
+    let next = stepRepeat(repeat, base);
+    for (let guard = 0; next <= today && guard < 2000; guard += 1) next = stepRepeat(repeat, next);
+    return next;
+  }
+
+  /** 마감일 없이 반복만 정했을 때 첫 회차: 오늘(평일마다는 다음 평일, 매월 N일은 다가오는 N일). */
+  function firstRepeatDate(repeat, today) {
+    if (repeat.freq === 'weekdays') {
+      let date = today;
+      while (weekdayOf(date) === 0 || weekdayOf(date) === 6) date = addDays(date, 1);
+      return date;
+    }
+    if (repeat.freq === 'monthly' && repeat.day) {
+      const { y, m } = dateParts(today);
+      const date = clampedDate(y, m, repeat.day);
+      if (date >= today) return date;
+      const next = addMonths(y, m, 1);
+      return clampedDate(next.year, next.month, repeat.day);
+    }
+    return today;
+  }
+
+  /**
+   * 반복 할 일 처리(상태를 바꾼 뒤 한 번 부른다):
+   *  - 완료됐는데 다음 회차가 없으면 다음 회차를 만들어 바로 아래에 넣는다(제목·메모·태그·담당자·단계 복사, 단계는 미완으로).
+   *  - 완료를 풀었는데 다음 회차가 있으면, 그 회차가 아직 끝나지 않았을 때 거둬들인다.
+   * 바뀐 것이 없으면 원본 배열.
+   */
+  function applyRepeats(todos, now = Date.now(), today = toDateString(new Date(now))) {
+    const byId = new Map(todos.map((t) => [t.id, t]));
+    const remove = new Set();
+    const spawned = new Map(); // 원본 id → 새 회차
+    let changed = false;
+    const mapped = todos.map((todo) => {
+      if (!todo.repeat || isGroup(todo)) return todo;
+      if (todo.completed && !todo.repeatNextId) {
+        const copy = {
+          id: createId(),
+          title: todo.title,
+          completed: false,
+          completedAt: null,
+          dueDate: nextRepeatDate(todo.repeat, todo.dueDate, today),
+          notes: todo.notes || '',
+          createdAt: now,
+          subtasks: (todo.subtasks || []).map((s) => ({ id: createId(), title: s.title, completed: false })),
+          doing: false,
+          meetingId: null,
+          actionId: null,
+          assignee: todo.assignee || '',
+          journalDate: null,
+          tags: (todo.tags || []).slice(),
+          repeat: { ...todo.repeat },
+          repeatNextId: null,
+        };
+        spawned.set(todo.id, copy);
+        changed = true;
+        return { ...todo, repeatNextId: copy.id };
+      }
+      if (!todo.completed && todo.repeatNextId) {
+        const next = byId.get(todo.repeatNextId);
+        if (next && !next.completed && !next.repeatNextId) remove.add(next.id);
+        changed = true;
+        return { ...todo, repeatNextId: null };
+      }
+      return todo;
+    });
+    if (!changed) return todos;
+    const out = [];
+    for (const todo of mapped) {
+      if (remove.has(todo.id)) continue;
+      out.push(todo);
+      if (spawned.has(todo.id)) out.push(spawned.get(todo.id));
+    }
+    return out;
+  }
+
+  // ---------------------------------------------------------------- 빠른 입력(문장 해석)
+
+  const WEEKDAY_INDEX = { 일: 0, 월: 1, 화: 2, 수: 3, 목: 4, 금: 5, 토: 6 };
+  const END = '(?:까지|에|부터)?(?=\\s)';
+
+  /** 오늘 이후(오늘 포함) 가장 가까운 그 요일 */
+  function upcomingWeekday(today, weekday) {
+    return addDays(today, (weekday - weekdayOf(today) + 7) % 7);
+  }
+
+  /** 월요일에 시작하는 주의 월요일 */
+  function mondayOf(date) {
+    return addDays(date, -((weekdayOf(date) + 6) % 7));
+  }
+
+  /** 연도 없이 쓴 월·일: 올해 그 날이 이미 지났으면 내년 */
+  function monthDayDate(m, d, today, year) {
+    const y = year || dateParts(today).y;
+    const date = normalizeDueDate(`${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`);
+    if (!date) return null;
+    if (!year && date < today) return normalizeDueDate(`${y + 1}-${date.slice(5)}`);
+    return date;
+  }
+
+  /**
+   * 할 일 입력 문장을 해석한다(AI 없이 규칙으로).
+   *  날짜: 오늘·내일·모레·글피 · N일 후 · (이번 주/다음 주) 금요일 · 이번 주까지 · 12/20 · 12월 20일 · 20일까지 · 다음 달 5일
+   *  반복: 매일 · 평일마다 · 매주 (월요일) · 격주 (화요일) · 월요일마다 · 매월 (25일) · 매달
+   *  태그: #A프로젝트
+   * 결과: { title, dueDate, repeat, tags, found: 날짜·반복·태그를 찾았는지 }
+   * 해석한 낱말은 제목에서 뺀다. 빼고 나니 제목이 비면 원문을 제목으로 쓰고 아무것도 해석하지 않은 것으로 본다.
+   */
+  function parseQuickInput(text, today) {
+    const original = typeof text === 'string' ? text.trim() : '';
+    let rest = ' ' + original.replace(/\s+/g, ' ') + ' ';
+    let dueDate = null;
+    let repeat = null;
+    let repeatDate = null;
+    const tags = [];
+    const take = (pattern, fn) => {
+      rest = rest.replace(new RegExp(pattern, 'g'), (...m) => (fn(m) === false ? m[0] : ' '));
+    };
+
+    take('(?<=\\s)#([^\\s#]+)(?=\\s)', (m) => {
+      const tag = normalizeTag(m[1]);
+      if (!tag) return false;
+      if (!tags.some((t) => t.toLowerCase() === tag.toLowerCase()) && tags.length < MAX_TAGS) tags.push(tag);
+    });
+
+    // 반복
+    take('(?<=\\s)매일(?:마다)?(?=\\s)', () => {
+      if (repeat) return false;
+      repeat = { freq: 'daily' };
+    });
+    take('(?<=\\s)(?:평일마다|매\\s?평일)(?=\\s)', () => {
+      if (repeat) return false;
+      repeat = { freq: 'weekdays' };
+    });
+    take('(?<=\\s)(매주|격주)(?:\\s?([월화수목금토일])요일(?:마다)?)?(?=\\s)', (m) => {
+      if (repeat) return false;
+      repeat = { freq: m[1] === '격주' ? 'biweekly' : 'weekly' };
+      if (m[2]) repeatDate = upcomingWeekday(today, WEEKDAY_INDEX[m[2]]);
+    });
+    take('(?<=\\s)([월화수목금토일])요일마다(?=\\s)', (m) => {
+      if (repeat) return false;
+      repeat = { freq: 'weekly' };
+      repeatDate = upcomingWeekday(today, WEEKDAY_INDEX[m[1]]);
+    });
+    take('(?<=\\s)(?:매월|매달)(?:\\s?(\\d{1,2})일)?(?:마다)?(?=\\s)', (m) => {
+      if (repeat) return false;
+      const day = m[1] ? Number(m[1]) : null;
+      if (day !== null && (day < 1 || day > 31)) return false;
+      repeat = day ? { freq: 'monthly', day } : { freq: 'monthly' };
+      if (day) repeatDate = firstRepeatDate(repeat, today);
+    });
+
+    // 날짜(처음 찾은 하나만)
+    const setDate = (date) => {
+      if (dueDate || !date) return false;
+      dueDate = date;
+    };
+    take('(?<=\\s)(오늘|내일|모레|글피)' + END, (m) =>
+      setDate(addDays(today, { 오늘: 0, 내일: 1, 모레: 2, 글피: 3 }[m[1]])));
+    take('(?<=\\s)(\\d{1,3})일\\s?(?:후|뒤)(?:에|까지)?(?=\\s)', (m) => setDate(addDays(today, Number(m[1]))));
+    take('(?<=\\s)(이번\\s?주|금주|다음\\s?주|담주|다다음\\s?주)\\s?([월화수목금토일])요일' + END, (m) => {
+      const offset = /다다음/.test(m[1]) ? 14 : /다음|담/.test(m[1]) ? 7 : 0;
+      return setDate(addDays(mondayOf(today), offset + (WEEKDAY_INDEX[m[2]] + 6) % 7));
+    });
+    take('(?<=\\s)([월화수목금토일])요일' + END, (m) => setDate(upcomingWeekday(today, WEEKDAY_INDEX[m[1]])));
+    take('(?<=\\s)(이번\\s?주|금주|다음\\s?주|담주)(?:까지|중|중에|안에)(?=\\s)', (m) => {
+      const offset = /다음|담/.test(m[1]) ? 7 : 0;
+      return setDate(addDays(mondayOf(today), offset + 4)); // 그 주 금요일
+    });
+    take('(?<=\\s)(\\d{4})[-.](\\d{1,2})[-.](\\d{1,2})\\.?' + END, (m) =>
+      setDate(monthDayDate(Number(m[2]), Number(m[3]), today, Number(m[1]))));
+    take('(?<=\\s)(\\d{1,2})/(\\d{1,2})' + END, (m) => setDate(monthDayDate(Number(m[1]), Number(m[2]), today, null)));
+    take('(?<=\\s)(?:(\\d{4})년\\s?)?(\\d{1,2})월\\s?(\\d{1,2})일' + END, (m) =>
+      setDate(monthDayDate(Number(m[2]), Number(m[3]), today, m[1] ? Number(m[1]) : null)));
+    take('(?<=\\s)(다음\\s?달|담달)\\s?(\\d{1,2})일' + END, (m) => {
+      const { y, m: month } = dateParts(today);
+      const next = addMonths(y, month, 1);
+      return setDate(normalizeDueDate(`${next.year}-${String(next.month).padStart(2, '0')}-${String(Number(m[2])).padStart(2, '0')}`));
+    });
+    take('(?<=\\s)(\\d{1,2})일(?:까지|에)(?=\\s)', (m) => {
+      const { y, m: month } = dateParts(today);
+      let date = normalizeDueDate(`${y}-${String(month).padStart(2, '0')}-${String(Number(m[1])).padStart(2, '0')}`);
+      if (date && date < today) {
+        const next = addMonths(y, month, 1);
+        date = normalizeDueDate(`${next.year}-${String(next.month).padStart(2, '0')}-${String(Number(m[1])).padStart(2, '0')}`);
+      }
+      return setDate(date);
+    });
+
+    const title = rest.replace(/\s+/g, ' ').trim();
+    if (!title) return { title: original, dueDate: null, repeat: null, tags: [], found: false };
+    if (repeat && !dueDate) dueDate = repeatDate || firstRepeatDate(repeat, today);
+    if (repeat && repeat.freq === 'monthly' && !repeat.day && dueDate) repeat = { freq: 'monthly', day: dateParts(dueDate).d };
+    return { title, dueDate, repeat, tags, found: Boolean(dueDate || repeat || tags.length) };
   }
 
   // ---------------------------------------------------------------- 달력
@@ -424,7 +756,8 @@
   /** 모든 키워드가 제목 또는 단계 중 어딘가에 들어 있으면 true. 키워드가 없으면 항상 true. */
   function matchesQuery(todo, terms) {
     if (!terms.length) return true;
-    const haystack = [todo.title, ...todo.subtasks.map((s) => s.title + '\n' + (s.assignee || '')), todo.notes || '', todo.assignee || '']
+    const haystack = [todo.title, ...todo.subtasks.map((s) => s.title + '\n' + (s.assignee || '')), todo.notes || '', todo.assignee || '',
+      ...(todo.tags || []).map((tag) => '#' + tag)]
       .join('\n').normalize('NFC').toLowerCase();
     return terms.every((term) => haystack.includes(term));
   }
@@ -623,6 +956,9 @@
         actionId: typeof item.actionId === 'string' && item.actionId ? item.actionId : null,
         assignee: normalizeTitle(item.assignee, MAX_ASSIGNEE_LENGTH),
         journalDate: normalizeDueDate(item.journalDate), // 일기 연결 없음이면 null
+        tags: normalizeTags(item.tags),
+        repeat: typeof item.meetingId === 'string' && item.meetingId ? null : normalizeRepeat(item.repeat, item.dueDate),
+        repeatNextId: typeof item.repeatNextId === 'string' && item.repeatNextId ? item.repeatNextId : null,
       });
     }
     return todos;
@@ -660,6 +996,21 @@
     MAX_ASSIGNEE_LENGTH,
     STATUSES,
     MAX_GROUP_SUBTASKS,
+    MAX_TAGS,
+    REPEAT_FREQS,
+    REPEAT_LABELS,
+    normalizeTag,
+    normalizeTags,
+    hasTag,
+    tagStats,
+    normalizeRepeat,
+    repeatLabel,
+    nextRepeatDate,
+    firstRepeatDate,
+    applyRepeats,
+    parseQuickInput,
+    weekdayOf,
+    mondayOf,
     getStatus,
     setStatus,
     isGroup,

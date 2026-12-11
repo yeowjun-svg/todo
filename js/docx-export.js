@@ -343,6 +343,65 @@
 
   const MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
+  // ---------------------------------------------------------------- 주간 업무보고(WorkCore.buildWeeklyReport 결과)
+
+  /** 보고서 → word/document.xml. 회의록과 같은 스타일(큰 제목 · 남색 항목 제목 · 글머리표)을 쓴다. */
+  function buildReportXml(report) {
+    const parts = [
+      para('<w:spacing w:after="80"/><w:jc w:val="center"/>',
+        run(report.title, '<w:b/><w:bCs/><w:sz w:val="36"/><w:szCs w:val="36"/>')),
+      para('<w:spacing w:after="200"/><w:jc w:val="center"/>',
+        run(report.rangeLabel, `<w:color w:val="${NOTE_COLOR}"/><w:sz w:val="20"/><w:szCs w:val="20"/>`)),
+    ];
+    for (const section of report.sections) {
+      parts.push(heading1(section.heading));
+      if (!section.items.length) parts.push(bullet('없음'));
+      for (const item of section.items) {
+        parts.push(bullet(item.text));
+        for (const sub of item.sub) parts.push(bullet(sub, 1));
+      }
+    }
+    const sectPr =
+      '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>' +
+      '<w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/>' +
+      '<w:cols w:space="720"/><w:docGrid w:linePitch="360"/></w:sectPr>';
+    return T.__documentOpen + '<w:body>' + parts.join('') + sectPr + '</w:body></w:document>';
+  }
+
+  function packageFiles(documentXml, info, now) {
+    return zip([
+      { name: '[Content_Types].xml', data: T['[Content_Types].xml'] },
+      { name: '_rels/.rels', data: T['_rels/.rels'] },
+      { name: 'word/document.xml', data: documentXml },
+      { name: 'word/_rels/document.xml.rels', data: T['word/_rels/document.xml.rels'] },
+      { name: 'word/theme/theme1.xml', data: T['word/theme/theme1.xml'] },
+      { name: 'word/settings.xml', data: T['word/settings.xml'] },
+      { name: 'word/numbering.xml', data: T['word/numbering.xml'] },
+      { name: 'word/styles.xml', data: T['word/styles.xml'] },
+      { name: 'word/webSettings.xml', data: T['word/webSettings.xml'] },
+      { name: 'word/fontTable.xml', data: T['word/fontTable.xml'] },
+      { name: 'docProps/core.xml', data: coreXml(info, now) },
+      { name: 'docProps/app.xml', data: APP_XML },
+    ], new Date(now));
+  }
+
+  function buildReportDocx(report, now = Date.now()) {
+    return packageFiles(buildReportXml(report), { title: report.title, author: '' }, now);
+  }
+
+  /** 바이트(또는 글)를 파일로 내려받는다. */
+  function downloadBytes(data, fileName, mime) {
+    const blob = new Blob([data], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+
   /** 브라우저에서 파일로 내려받는다. */
   function download(meeting, statusOf, fileName) {
     const blob = new Blob([buildDocx(meeting, statusOf)], { type: MIME });
@@ -356,5 +415,5 @@
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   }
 
-  global.DocxExport = Object.freeze({ buildDocumentXml, buildDocx, download, crc32, zip, MIME });
+  global.DocxExport = Object.freeze({ buildDocumentXml, buildDocx, download, crc32, zip, MIME, buildReportXml, buildReportDocx, downloadBytes });
 })(globalThis);

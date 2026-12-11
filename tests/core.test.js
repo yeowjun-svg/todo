@@ -47,7 +47,7 @@
     };
   }
 
-  const todo = (id, title, completed = false, dueDate = null, subtasks = [], completedAt = null) => ({ id, title, completed, completedAt, dueDate, createdAt: 1, subtasks, notes: '', doing: false, meetingId: null, actionId: null, assignee: '', journalDate: null });
+  const todo = (id, title, completed = false, dueDate = null, subtasks = [], completedAt = null) => ({ id, title, completed, completedAt, dueDate, createdAt: 1, subtasks, notes: '', doing: false, meetingId: null, actionId: null, assignee: '', journalDate: null, tags: [], repeat: null, repeatNextId: null });
   const sample = () => [todo('a', '장보기'), todo('b', '운동하기', true), todo('c', '책 읽기')];
 
   // ---------------------------------------------------------------- normalizeTitle
@@ -73,7 +73,7 @@
 
   test('addTodo: 새 항목을 맨 앞에 추가', () => {
     const next = Core.addTodo(sample(), '  빨래  ', { id: 'n', now: 99 });
-    assertEqual(next[0], { id: 'n', title: '빨래', completed: false, completedAt: null, dueDate: null, createdAt: 99, subtasks: [], notes: '', doing: false, meetingId: null, actionId: null, assignee: '', journalDate: null });
+    assertEqual(next[0], { id: 'n', title: '빨래', completed: false, completedAt: null, dueDate: null, createdAt: 99, subtasks: [], notes: '', doing: false, meetingId: null, actionId: null, assignee: '', journalDate: null, tags: [], repeat: null, repeatNextId: null });
     assertEqual(next.length, 4);
   });
 
@@ -229,10 +229,10 @@
     ];
     raw.push({ id: 'd', title: '마감 있음', dueDate: '2027-01-05' }, { id: 'e', title: '이상한 마감', dueDate: '내일' });
     assertEqual(Core.sanitizeTodos(raw), [
-      { id: 'a', title: '정상', completed: true, completedAt: null, dueDate: null, createdAt: 5, subtasks: [], notes: '', doing: false, meetingId: null, actionId: null, assignee: '', journalDate: null },
-      { id: 'c', title: '필드 누락', completed: false, completedAt: null, dueDate: null, createdAt: 0, subtasks: [], notes: '', doing: false, meetingId: null, actionId: null, assignee: '', journalDate: null },
-      { id: 'd', title: '마감 있음', completed: false, completedAt: null, dueDate: '2027-01-05', createdAt: 0, subtasks: [], notes: '', doing: false, meetingId: null, actionId: null, assignee: '', journalDate: null },
-      { id: 'e', title: '이상한 마감', completed: false, completedAt: null, dueDate: null, createdAt: 0, subtasks: [], notes: '', doing: false, meetingId: null, actionId: null, assignee: '', journalDate: null },
+      { id: 'a', title: '정상', completed: true, completedAt: null, dueDate: null, createdAt: 5, subtasks: [], notes: '', doing: false, meetingId: null, actionId: null, assignee: '', journalDate: null, tags: [], repeat: null, repeatNextId: null },
+      { id: 'c', title: '필드 누락', completed: false, completedAt: null, dueDate: null, createdAt: 0, subtasks: [], notes: '', doing: false, meetingId: null, actionId: null, assignee: '', journalDate: null, tags: [], repeat: null, repeatNextId: null },
+      { id: 'd', title: '마감 있음', completed: false, completedAt: null, dueDate: '2027-01-05', createdAt: 0, subtasks: [], notes: '', doing: false, meetingId: null, actionId: null, assignee: '', journalDate: null, tags: [], repeat: null, repeatNextId: null },
+      { id: 'e', title: '이상한 마감', completed: false, completedAt: null, dueDate: null, createdAt: 0, subtasks: [], notes: '', doing: false, meetingId: null, actionId: null, assignee: '', journalDate: null, tags: [], repeat: null, repeatNextId: null },
     ]);
     assertEqual(Core.sanitizeTodos({ not: 'array' }), []);
   });
@@ -658,6 +658,122 @@
   test('검색은 묶음 단계의 담당자도 찾는다', () => {
     const [g] = Core.syncMeetingGroup([], { todoId: 'g', meetingId: 'm', title: '회의', items: items() });
     assert(Core.matchesQuery(g, Core.parseQuery('박민수')), '단계 담당자');
+  });
+
+  // ---------------------------------------------------------------- 태그 · 반복 · 빠른 입력
+
+  test('태그 정리: # 떼기, 중복(대소문자) 제거, 문자열도 받기', () => {
+    assertEqual(Core.normalizeTags('#A프로젝트 #a프로젝트, 보고 ##'), ['A프로젝트', '보고']);
+    assertEqual(Core.normalizeTags(['#x', 'y', 3, '']), ['x', 'y']);
+  });
+
+  test('태그별 현황과 검색', () => {
+    let todos = Core.addTodo([], '견적', { id: 'a', tags: ['A'], dueDate: '2026-12-01' });
+    todos = Core.addTodo(todos, '보고', { id: 'b', tags: ['A', 'B'] });
+    todos = Core.toggleTodo(todos, 'b', 5);
+    const stats = Core.tagStats(todos, '2026-12-12');
+    assertEqual(stats[0], { tag: 'A', total: 2, done: 1, open: 1, overdue: 1 });
+    assert(Core.matchesQuery(todos[0], Core.parseQuery('#a')), '#태그로 검색');
+    assert(Core.hasTag(todos[0], 'a'), '대소문자 무시');
+  });
+
+  test('반복 다음 회차 날짜', () => {
+    const today = '2026-12-12'; // 토요일
+    assertEqual(Core.nextRepeatDate({ freq: 'daily' }, '2026-12-12', today), '2026-12-13');
+    assertEqual(Core.nextRepeatDate({ freq: 'weekly' }, '2026-12-01', today), '2026-12-15', '밀린 주간 일은 오늘 이후로');
+    assertEqual(Core.nextRepeatDate({ freq: 'weekdays' }, '2026-12-11', today), '2026-12-14', '금 → 월');
+    assertEqual(Core.nextRepeatDate({ freq: 'biweekly' }, '2026-12-14', today), '2026-12-28');
+    assertEqual(Core.nextRepeatDate({ freq: 'monthly', day: 31 }, '2027-01-31', '2027-01-31'), '2027-02-28');
+    assertEqual(Core.nextRepeatDate({ freq: 'monthly', day: 31 }, '2027-02-28', '2027-02-28'), '2027-03-31', '기준일 유지');
+    assertEqual(Core.nextRepeatDate({ freq: 'daily' }, null, today), '2026-12-13', '마감 없으면 오늘 기준');
+  });
+
+  test('반복 할 일을 완료하면 다음 회차가 바로 아래에 생기고, 완료를 풀면 거둬들인다', () => {
+    let todos = Core.addTodo([], '주간보고', { id: 'r', dueDate: '2026-12-11', repeat: 'weekly', tags: ['보고'] });
+    todos = Core.addTodo(todos, '다른 일', { id: 'o' });
+    todos = Core.moveTodo(todos, 'o', 'r', 'before');
+    const done = Core.applyRepeats(Core.toggleTodo(todos, 'r', 10), 10, '2026-12-12');
+    assertEqual(done.length, 3);
+    assertEqual(done.map((t) => t.id).slice(0, 2), ['o', 'r']);
+    const next = done[2];
+    assertEqual([next.title, next.dueDate, next.completed, next.tags, next.repeat], ['주간보고', '2026-12-18', false, ['보고'], { freq: 'weekly' }]);
+    assertEqual(done[1].repeatNextId, next.id);
+    assert(Core.applyRepeats(done, 11, '2026-12-12') === done, '두 번 만들지 않는다');
+    const undone = Core.applyRepeats(Core.toggleTodo(done, 'r', 12), 12, '2026-12-12');
+    assertEqual(undone.map((t) => t.id), ['o', 'r']);
+    assertEqual(undone[1].repeatNextId, null);
+  });
+
+  test('다음 회차를 이미 끝냈으면 원래 회차의 완료를 풀어도 남겨 둔다', () => {
+    let todos = Core.addTodo([], '운동', { id: 'r', dueDate: '2026-12-12', repeat: 'daily' });
+    todos = Core.applyRepeats(Core.toggleTodo(todos, 'r', 1), 1, '2026-12-12');
+    const nextId = todos.find((t) => t.id === 'r').repeatNextId;
+    todos = Core.toggleTodo(todos, nextId, 2);
+    todos = Core.applyRepeats(Core.toggleTodo(todos, 'r', 3), 3, '2026-12-12');
+    assert(todos.some((t) => t.id === nextId), '끝낸 회차는 그대로');
+  });
+
+  test('회의 묶음에는 반복을 달 수 없다', () => {
+    const todos = Core.syncMeetingGroup([], { todoId: 'g', meetingId: 'm', title: '회의', items: [{ id: 'a', title: '일' }] });
+    assertEqual(Core.updateTodo(todos, 'g', { repeat: 'daily' })[0].repeat, null);
+  });
+
+  test('저장소에서 읽을 때 태그·반복을 검증한다', () => {
+    const [t] = Core.sanitizeTodos([{ id: 'x', title: 'X', tags: ['#a', 'a'], repeat: { freq: 'monthly' }, dueDate: '2026-12-25', repeatNextId: 5 }]);
+    assertEqual([t.tags, t.repeat, t.repeatNextId], [['a'], { freq: 'monthly', day: 25 }, null]);
+    const [u] = Core.sanitizeTodos([{ id: 'y', title: 'Y', repeat: 'hourly' }]);
+    assertEqual(u.repeat, null);
+  });
+
+  test('마감일을 바꾸면 매월 기준일도 따라간다', () => {
+    let todos = Core.addTodo([], '정산', { id: 'm', dueDate: '2026-12-25', repeat: 'monthly' });
+    assertEqual(todos[0].repeat, { freq: 'monthly', day: 25 });
+    todos = Core.updateTodo(todos, 'm', { dueDate: '2026-12-31' });
+    assertEqual(todos[0].repeat, { freq: 'monthly', day: 31 });
+  });
+
+  test('빠른 입력: 날짜 낱말', () => {
+    const today = '2026-12-12'; // 토
+    const p = (text) => Core.parseQuickInput(text, today);
+    assertEqual(p('견적서 송부 내일').dueDate, '2026-12-13');
+    assertEqual(p('견적서 송부 내일').title, '견적서 송부');
+    assertEqual(p('금요일까지 보고서').dueDate, '2026-12-18');
+    assertEqual(p('토요일 장보기').dueDate, '2026-12-12', '오늘이 그 요일이면 오늘');
+    assertEqual(p('다음주 월요일 회의 준비').dueDate, '2026-12-14');
+    assertEqual(p('이번 주 수요일 점검').dueDate, '2026-12-09');
+    assertEqual(p('이번 주까지 정리').dueDate, '2026-12-11');
+    assertEqual(p('3일 후 연락').dueDate, '2026-12-15');
+    assertEqual(p('12/20 납품').dueDate, '2026-12-20');
+    assertEqual(p('1/5 신년회').dueDate, '2027-01-05', '지난 날짜는 내년');
+    assertEqual(p('12월 24일 파티').dueDate, '2026-12-24');
+    assertEqual(p('2027-02-03 계약').dueDate, '2027-02-03');
+    assertEqual(p('20일까지 제출').dueDate, '2026-12-20');
+    assertEqual(p('5일까지 제출').dueDate, '2027-01-05');
+    assertEqual(p('다음 달 3일 점검').dueDate, '2027-01-03');
+  });
+
+  test('빠른 입력: 헷갈리는 낱말은 건드리지 않는다', () => {
+    const today = '2026-12-12';
+    const r = Core.parseQuickInput('오늘의집 리뷰 버전 1.5 배포 3일 연속', today);
+    assertEqual([r.title, r.dueDate, r.found], ['오늘의집 리뷰 버전 1.5 배포 3일 연속', null, false]);
+    const only = Core.parseQuickInput('내일', today);
+    assertEqual([only.title, only.dueDate], ['내일', null], '제목이 비면 원문 그대로');
+  });
+
+  test('빠른 입력: 반복과 태그', () => {
+    const today = '2026-12-12';
+    const a = Core.parseQuickInput('매주 월요일 주간보고 #보고 #팀', today);
+    assertEqual([a.title, a.dueDate, a.repeat, a.tags], ['주간보고', '2026-12-14', { freq: 'weekly' }, ['보고', '팀']]);
+    const b = Core.parseQuickInput('매월 25일 경비 정산', today);
+    assertEqual([b.title, b.dueDate, b.repeat], ['경비 정산', '2026-12-25', { freq: 'monthly', day: 25 }]);
+    const c = Core.parseQuickInput('평일마다 메일 확인', today);
+    assertEqual([c.dueDate, c.repeat], ['2026-12-14', { freq: 'weekdays' }]);
+    const d = Core.parseQuickInput('매일 운동', today);
+    assertEqual([d.dueDate, d.repeat], ['2026-12-12', { freq: 'daily' }]);
+    const e = Core.parseQuickInput('화요일마다 점검', today);
+    assertEqual([e.dueDate, e.repeat], ['2026-12-15', { freq: 'weekly' }]);
+    const f = Core.parseQuickInput('격주 목요일 1:1 면담 12/31', today);
+    assertEqual([f.title, f.dueDate, f.repeat], ['1:1 면담', '2026-12-31', { freq: 'biweekly' }], '날짜를 직접 쓰면 그 날짜');
   });
 
   // ---------------------------------------------------------------- 결과 출력

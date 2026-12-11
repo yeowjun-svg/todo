@@ -66,8 +66,39 @@
         <a class="view-tab" data-view="todos" href="#/">할 일</a>
         <a class="view-tab" data-view="meetings" href="#/meetings">회의록</a>
         <a class="view-tab" data-view="journal" href="#/journal">일기</a>
+        <a class="view-tab" data-view="report" href="#/report">주간보고</a>
       </nav>
     </header>
+
+    <!-- 오늘 브리핑: 기한 지남 · 오늘 마감 · 오늘 회의 · 일기의 남은 계획 · 하루 마무리 · 도구(work.js가 채운다) -->
+    <section class="card briefing" id="briefing" aria-labelledby="briefing-title">
+      <div class="brief-head">
+        <h2 class="brief-title" id="briefing-title">오늘 브리핑</h2>
+        <span class="brief-summary" id="brief-summary"></span>
+        <button class="text-btn brief-toggle" id="brief-toggle" type="button" aria-expanded="true" aria-controls="brief-body">접기</button>
+      </div>
+      <div class="brief-body" id="brief-body">
+        <ul class="brief-lines" id="brief-lines"></ul>
+        <p class="brief-empty" id="brief-empty" hidden>오늘 마감이나 밀린 일이 없어요. 좋은 하루 보내세요!</p>
+        <div class="brief-close" id="brief-close"></div>
+        <div class="brief-tools">
+          <a class="btn-small brief-tool" href="#/report">주간 보고 만들기</a>
+          <button class="btn-small brief-tool" id="brief-ics" type="button">캘린더로 내보내기</button>
+          <button class="btn-small brief-tool" id="brief-notify-btn" type="button" aria-expanded="false" aria-controls="brief-notify">마감 알림</button>
+        </div>
+        <div class="brief-notify" id="brief-notify" hidden>
+          <label class="brief-notify-row">
+            <input type="checkbox" id="notify-on">
+            매일 이 시각에 오늘 마감·기한 지남·오늘 회의를 알려 주기
+            <input class="due-input brief-time" id="notify-time" type="time" value="09:00" aria-label="알림 시각">
+          </label>
+          <p class="brief-note">앱(브라우저 탭)이 열려 있거나 홈 화면 앱이 켜져 있을 때 알려요. 꺼져 있어도 알림을 받으려면
+            <strong>[캘린더로 내보내기]</strong>로 받은 파일을 휴대폰 캘린더에 추가하세요(같은 시각에 일정 알림이 울려요).</p>
+          <button class="text-btn" id="notify-test" type="button">알림 미리 보기</button>
+        </div>
+        <p class="brief-status" id="brief-status" role="status" aria-live="polite"></p>
+      </div>
+    </section>
 
     <!-- 현황: 카드를 누르면 해당 항목만 목록에 보인다 -->
     <section class="overview" aria-labelledby="overview-title">
@@ -123,14 +154,15 @@
     <main class="card" id="main-card">
       <form class="composer" id="new-todo-form" autocomplete="off">
         <label class="visually-hidden" for="new-todo">새 할 일</label>
-        <input class="composer-input" id="new-todo" type="text" placeholder="할 일을 입력하세요"
-               maxlength="200" autocomplete="off" autofocus>
+        <input class="composer-input" id="new-todo" type="text" placeholder="할 일 입력 (예: 금요일까지 견적서 #A프로젝트)"
+               maxlength="200" autocomplete="off" autofocus aria-describedby="composer-preview">
         <label class="due-field" title="마감일 (선택)">
           <span class="visually-hidden">마감일 (선택)</span>
           <input class="due-input" id="new-todo-due" type="date">
         </label>
         <button class="btn-primary" type="submit">추가</button>
       </form>
+      <p class="composer-preview" id="composer-preview" aria-live="polite" hidden></p>
 
       <div class="list-head" id="list-head" hidden>
         <h2 class="list-title" id="list-title">전체</h2>
@@ -139,6 +171,8 @@
           <button type="button" data-sort="manual" aria-pressed="false">직접 정렬</button>
         </div>
       </div>
+
+      <div class="tag-bar" id="tag-bar" role="group" aria-label="태그(프로젝트)로 거르기" hidden></div>
 
       <ul class="todo-list" id="todo-list" aria-labelledby="list-title"></ul>
 
@@ -215,6 +249,7 @@
               <button type="button" data-action-filter="urgent" aria-pressed="false">임박·초과</button>
               <button type="button" data-action-filter="undecided" aria-pressed="false">마감 미정</button>
               <button type="button" data-action-filter="all" aria-pressed="false">전체</button>
+              <button type="button" data-action-filter="assignee" aria-pressed="false">담당자별</button>
             </div>
           </div>
           <ul class="mt-action-list" id="mt-action-list"></ul>
@@ -251,7 +286,7 @@
         <h2 class="mt-section-title">새 회의록</h2>
         <ol class="mt-steps">
           <li>
-            <strong>요약 요청문을 복사해 Claude 채팅에 붙여넣고</strong>, 맨 아래 [녹취 원문] 자리에 음성 변환 텍스트를 넣어 보내세요.
+            <strong>요약 요청문을 복사해 AI 채팅(ChatGPT·Claude 등)에 붙여넣고</strong>, 맨 아래 [녹취 원문] 자리에 음성 변환 텍스트를 넣어 보내세요.
             <div class="mt-step-actions">
               <button class="btn-small" id="mt-copy-prompt" type="button">요약 요청문 복사</button>
               <span class="mt-copy-status" id="mt-copy-status" role="status" aria-live="polite"></span>
@@ -262,7 +297,11 @@
             </details>
           </li>
           <li>
-            <strong>Claude가 정리해 준 결과를 아래에 붙여넣고</strong> [항목 나누기]를 누르세요. 저장 전에 모든 항목을 고칠 수 있어요.
+            <strong>AI가 정리해 준 결과를 아래에 붙여넣고</strong> [항목 나누기]를 누르세요. 저장 전에 모든 항목을 고칠 수 있어요.
+            <div class="mt-step-actions">
+              <button class="btn-small" id="mt-paste-clipboard" type="button">복사한 결과 붙여넣기</button>
+            </div>
+            <p class="mt-help">휴대폰(안드로이드)에서 이 앱을 홈 화면에 추가해 두면, ChatGPT 답변의 <strong>공유 → 할 일</strong>로 바로 보낼 수 있어요.</p>
           </li>
         </ol>
         <label class="visually-hidden" for="mt-paste">정리된 회의록 붙여넣기</label>
@@ -509,6 +548,37 @@
       <div class="jr-menu" id="jr-block-menu" role="menu" aria-label="블록 메뉴" hidden></div>
     </section>
 
+    <!-- 주간 업무 보고(#/report): 할 일·회의록에서 한 주의 업무를 모은다(work.js) -->
+    <section class="report" id="report" aria-labelledby="report-title" hidden>
+      <div class="card report-card">
+        <div class="report-head">
+          <div>
+            <h2 class="mt-section-title" id="report-title">주간 업무 보고</h2>
+            <p class="report-range" id="report-range" aria-live="polite"></p>
+          </div>
+          <div class="cal-nav">
+            <button class="cal-nav-btn" id="report-prev" type="button" aria-label="지난 주">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                   stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg>
+            </button>
+            <button class="cal-today-btn" id="report-this" type="button">이번 주</button>
+            <button class="cal-nav-btn" id="report-next" type="button" aria-label="다음 주">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                   stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 18l6-6-6-6"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="report-actions">
+          <button class="btn-secondary" id="report-copy" type="button">글로 복사</button>
+          <button class="btn-primary" id="report-word" type="button">Word로 저장</button>
+          <span class="mt-copy-status" id="report-status" role="status" aria-live="polite"></span>
+        </div>
+        <div class="report-body" id="report-body"></div>
+        <p class="mt-help">할 일 · 회의록에서 자동으로 모았어요. 복사해서 메일·메신저에 붙여넣고 필요한 부분만 고쳐 쓰세요.
+          완료한 일은 완료한 날짜 기준이에요.</p>
+      </div>
+    </section>
+
     <p class="hint hint-pointer">더블클릭으로 수정 · 좌우로 끌어서 완료/미루기·삭제 · 위아래로 끌어서 순서 변경 (<kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd>)</p>
     <p class="hint hint-touch">오른쪽으로 밀면 완료 · 왼쪽으로 밀면 미루기·삭제 · 길게 눌러 끌면 순서 변경</p>
   </div>
@@ -636,10 +706,12 @@
             <div class="todo-meta">
               <span class="todo-due" hidden></span>
               <span class="todo-status" hidden>진행 중</span>
+              <span class="todo-repeat" hidden></span>
               <span class="todo-memo" hidden>메모</span>
               <span class="todo-assignee" hidden></span>
               <a class="todo-meeting" hidden></a>
               <a class="todo-journal" hidden></a>
+              <span class="todo-tags" hidden></span>
               <button class="subtask-summary" type="button" aria-expanded="false" hidden></button>
             </div>
           </div>
@@ -713,9 +785,11 @@
   <script src="js/docx-template.js"></script>
   <script src="js/docx-export.js"></script>
   <script src="js/journal-core.js"></script>
+  <script src="js/work-core.js"></script>
   <script src="js/app.js"></script>
   <script src="js/meetings.js"></script>
   <script src="js/journal.js"></script>
+  <script src="js/work.js"></script>
   <script src="js/sync-config.js"></script>
   <script src="js/sync-core.js"></script>
   <script src="js/backup-core.js"></script>

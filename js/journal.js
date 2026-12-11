@@ -1708,6 +1708,43 @@
     }
   }, 60 * 1000);
 
+  // ---------------------------------------------------------------- 다른 화면(업무 도구)과 주고받는 창구
+
+  window.JournalApp = Object.freeze({
+    /**
+     * target 날짜 일기의 제목 heading 아래에 글머리 줄들을 덧붙인다(이미 있는 줄은 건너뜀).
+     * 일기가 없으면 양식으로 만든 뒤 덧붙인다. 덧붙인 줄 수를 돌려준다.
+     */
+    appendToSection(target, heading, texts) {
+      if (!Core.normalizeDueDate(target)) return 0;
+      flush();
+      const editing = date === target && blocks;
+      const base = editing
+        ? blocks
+        : store.entries[target] ? structuredClone(store.entries[target].blocks) : J.blocksFromTemplate(store.template);
+      const result = J.appendToSection(base, heading, texts);
+      if (!result.added) return 0;
+      if (editing) {
+        blocks = result.blocks;
+        renderBlocks();
+        persist();
+        return result.added;
+      }
+      const now = Date.now();
+      const prev = store.entries[target];
+      const entry = prev ? { ...prev, blocks: result.blocks, updatedAt: now } : J.createEntry(target, result.blocks, now);
+      store = { ...store, entries: { ...store.entries, [target]: entry } };
+      els.storageWarning.hidden = J.saveStore(storage, KEY, store);
+      if (date === target) {
+        date = null; // 같은 날 '시작' 화면이 열려 있었으면 새로 연다
+        open(target);
+      } else if (date !== null) {
+        renderSide();
+      }
+      return result.added;
+    },
+  });
+
   // ---------------------------------------------------------------- 시작
 
   if (!storage) els.storageWarning.hidden = false;

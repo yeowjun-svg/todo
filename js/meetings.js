@@ -14,6 +14,7 @@
   const Core = window.TodoCore;
   const App = window.TodoApp;
   const Docx = window.DocxExport;
+  const W = window.WorkCore;
 
   const KEY = 'todo-app/meetings/v1';
   const DRAFT_KEY = 'todo-app/meeting-draft/v1';
@@ -36,6 +37,7 @@
     listEmpty: byId('mt-list-empty'),
     importView: byId('mt-import'),
     copyPrompt: byId('mt-copy-prompt'),
+    pasteClipboard: byId('mt-paste-clipboard'),
     copyStatus: byId('mt-copy-status'),
     promptText: byId('mt-prompt-text'),
     paste: byId('mt-paste'),
@@ -83,6 +85,7 @@
   let terms = [];
   let composing = false;
   let flashStatus = ''; // 편집기를 연 직후 보여 줄 안내(저장 직후 등)
+  let assigneeGroups = []; // 담당자별 보기: [{ name, rows }]
 
   // ---------------------------------------------------------------- 저장 · 공통
 
@@ -393,12 +396,14 @@
     urgent: (r) => r.status !== 'done' && (r.due.tone === 'overdue' || r.due.tone === 'imminent'),
     undecided: (r) => r.status !== 'done' && !r.dueDate,
     all: () => true,
+    assignee: (r) => r.status !== 'done',
   };
   const FILTER_EMPTY = {
     open: '미완료 액션 아이템이 없어요.',
     urgent: '마감이 임박했거나 지난 액션 아이템이 없어요.',
     undecided: '마감일이 미정인 액션 아이템이 없어요.',
     all: '아직 액션 아이템이 없어요.',
+    assignee: '미완료 액션 아이템이 없어요.',
   };
 
   function renderHome() {
@@ -461,11 +466,47 @@
       button.textContent = `${button.textContent.replace(/\s*\d+$/, '')} ${n}`;
     }
     const shown = rows.filter(ACTION_FILTERS[actionFilter]);
-    els.actionList.replaceChildren(...shown.map(actionListItem));
+    if (actionFilter === 'assignee') {
+      assigneeGroups = W.groupByAssignee(shown);
+      els.actionList.replaceChildren(...assigneeGroups.map(assigneeGroupItem));
+    } else {
+      els.actionList.replaceChildren(...shown.map(actionListItem));
+    }
     els.actionEmpty.hidden = shown.length > 0;
     els.actionEmpty.textContent = FILTER_EMPTY[actionFilter];
 
     renderMeetingList();
+  }
+
+  /** 담당자 한 명의 남은 액션 아이템 묶음 + [요청 메시지 복사] */
+  function assigneeGroupItem(group, index) {
+    const li = document.createElement('li');
+    li.className = 'mt-assignee-group';
+    const head = document.createElement('div');
+    head.className = 'mt-assignee-head';
+    const name = document.createElement('strong');
+    name.className = 'mt-assignee-name';
+    name.textContent = group.name;
+    const count = document.createElement('span');
+    count.className = 'mt-assignee-count';
+    const late = group.rows.filter((r) => r.due.tone === 'overdue').length;
+    count.textContent = `${group.rows.length}건` + (late ? ` · 기한 지남 ${late}건` : '');
+    count.dataset.alert = String(late > 0);
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'btn-small mt-request';
+    copy.dataset.group = String(index);
+    copy.textContent = '요청 메시지 복사';
+    copy.setAttribute('aria-label', `${group.name}에게 보낼 요청 메시지 복사`);
+    const status = document.createElement('span');
+    status.className = 'mt-copy-status';
+    status.setAttribute('role', 'status');
+    head.append(name, count, copy, status);
+    const list = document.createElement('ul');
+    list.className = 'mt-action-list';
+    list.append(...group.rows.map(actionListItem));
+    li.append(head, list);
+    return li;
   }
 
   function renderMeetingList() {
@@ -550,14 +591,23 @@
   }
 
   async function copyPrompt() {
+    const ok = await copyText(M.PROMPT);
+    els.copyStatus.textContent = ok
+      ? '복사했어요. ChatGPT·Claude 같은 AI 채팅에 붙여넣고 원문을 넣어 보내세요.'
+      : '복사하지 못했어요. 아래 ‘요청문 내용 보기’에서 직접 복사해 주세요.';
+    if (!ok) els.promptText.closest('details').open = true;
+  }
+
+  /** 클립보드에 글을 넣는다. 성공하면 true. */
+  async function copyText(text) {
     let ok = false;
     try {
-      await navigator.clipboard.writeText(M.PROMPT);
+      await navigator.clipboard.writeText(text);
       ok = true;
     } catch {
       // file:// 등에서 클립보드 API를 못 쓰면 예전 방식으로
       const area = document.createElement('textarea');
-      area.value = M.PROMPT;
+      area.value = text;
       area.setAttribute('readonly', '');
       area.style.position = 'fixed';
       area.style.opacity = '0';
@@ -570,10 +620,43 @@
       }
       area.remove();
     }
-    els.copyStatus.textContent = ok
-      ? '복사했어요. Claude 채팅에 붙여넣고 원문을 넣어 보내세요.'
-      : '복사하지 못했어요. 아래 ‘요청문 내용 보기’에서 직접 복사해 주세요.';
-    if (!ok) els.promptText.closest('details').open = true;
+    return ok;
+  }
+
+  /** [복사한 결과 붙여넣기]: 클립보드의 글을 붙여넣고 바로 항목을 나눈다. */
+  async function pasteFromClipboard() {
+    let text = '';
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      showImportError('클립보드를 읽지 못했어요. 아래 칸을 길게 누르거나 Ctrl+V로 붙여넣어 주세요.');
+      return;
+    }
+    if (!text.trim()) {
+      showImportError('클립보드가 비어 있어요. AI 채팅에서 정리된 결과를 먼저 복사해 주세요.');
+      return;
+    }
+    els.paste.value = text;
+    parsePasted();
+  }
+
+  /**
+   * 휴대폰의 '공유'로 받은 글(주소의 ?text=…, manifest의 share_target)을 새 회의록으로 연다.
+   * 정리본 양식이면 바로 초안으로, 아니면 붙여넣기 칸에 넣어 둔다.
+   */
+  function takeSharedText() {
+    const params = new URLSearchParams(location.search);
+    if (!params.has('text') && !params.has('title') && !params.has('url')) return false;
+    const text = params.get('text') || [params.get('title'), params.get('url')].filter(Boolean).join('\n');
+    history.replaceState(null, '', location.pathname + '#/meetings/new');
+    window.dispatchEvent(new HashChangeEvent('hashchange')); // 할 일·일기 화면도 주소를 다시 읽게
+    if (!text.trim()) return true;
+    els.paste.value = text;
+    if (!parsePasted({ quiet: true })) {
+      els.importError.textContent = '공유받은 내용을 아래에 넣어 두었어요. 회의록 양식이 아니면 먼저 요약 요청문으로 AI 채팅에서 정리해 주세요.';
+      els.importError.hidden = false;
+    }
+    return true;
   }
 
   function startDraft(meeting) {
@@ -584,27 +667,29 @@
     go('#/meetings/draft');
   }
 
-  function parsePasted() {
+  function parsePasted({ quiet = false } = {}) {
     const text = els.paste.value;
     if (!text.trim()) {
       showImportError('붙여넣은 내용이 없어요.');
-      return;
+      return false;
     }
     const meeting = M.parseMinutes(text, { now: Date.now() });
     const found =
       meeting.title || meeting.purpose || meeting.discussion || meeting.decisions ||
       meeting.actions.length || meeting.checks.length;
     if (!found) {
+      if (quiet) return false;
       showImportError(
         '양식을 찾지 못했어요. [회의 정보], [1. 회의 목적 및 배경], [4. 액션 아이템] 같은 항목 제목이 들어 있는지 확인해 주세요. ' +
-          '음성 변환 원문이라면 먼저 요약 요청문으로 Claude 채팅에서 정리해 주세요.'
+          '음성 변환 원문이라면 먼저 요약 요청문으로 AI 채팅(ChatGPT·Claude 등)에서 정리해 주세요.'
       );
-      return;
+      return false;
     }
     if (!meeting.actionNote) meeting.actionNote = M.DEFAULT_ACTION_NOTE;
     if (!meeting.footer) meeting.footer = M.DEFAULT_FOOTER;
     els.paste.value = '';
     startDraft(meeting);
+    return true;
   }
 
   function showImportError(message) {
@@ -1029,15 +1114,25 @@
       const li = select.closest('.mt-action-item');
       setActionStatus(li.dataset.meeting, li.dataset.action, select.value);
     });
-    list.addEventListener('click', (event) => {
+    list.addEventListener('click', async (event) => {
       const reveal = event.target.closest('.mt-reveal');
       if (reveal) App.reveal(reveal.dataset.todo, { expand: true });
+      const request = event.target.closest('.mt-request');
+      if (request) {
+        const group = assigneeGroups[Number(request.dataset.group)];
+        if (!group) return;
+        const ok = await copyText(W.requestMessage(group.name, group.rows, today()));
+        const status = request.nextElementSibling;
+        status.textContent = ok ? '복사했어요. 카톡·메일에 붙여넣으세요.' : '복사하지 못했어요.';
+        setTimeout(() => { status.textContent = ''; }, 6000);
+      }
     });
   }
 
   // 새 회의록
   els.copyPrompt.addEventListener('click', copyPrompt);
-  els.parse.addEventListener('click', parsePasted);
+  els.parse.addEventListener('click', () => parsePasted());
+  els.pasteClipboard.addEventListener('click', pasteFromClipboard);
   els.blank.addEventListener('click', () => {
     const meeting = M.emptyMeeting();
     meeting.date = today();
@@ -1299,5 +1394,5 @@
   publishTitles();
   migrateLegacyTodos();
   syncStatusesFromTodos();
-  onRoute();
+  if (!takeSharedText()) onRoute();
 })();

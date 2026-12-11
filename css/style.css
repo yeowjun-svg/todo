@@ -4461,3 +4461,526 @@ body.jr-dragging * {
 .sync-backup-status.is-error {
   color: var(--danger);
 }
+
+/* ================================================================== 업무 도구: 빠른 입력 · 반복 · 태그 */
+
+/* 입력창 아래: 문장에서 알아들은 날짜·반복·태그 미리보기 */
+.composer-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin: -6px 14px 8px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.composer-preview-title {
+  max-width: 100%;
+  margin-right: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-chip {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.composer-chip[data-kind="repeat"] {
+  background: color-mix(in srgb, #0d9488 14%, transparent);
+  color: #0d9488;
+}
+
+.composer-chip[data-kind="tag"] {
+  background: var(--surface-muted);
+  color: var(--text-muted);
+}
+
+/* 반복 배지 */
+.todo-repeat {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #0d9488 13%, transparent);
+  color: #0d9488;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.todo-repeat::before {
+  content: "↻";
+  font-size: 12px;
+}
+
+/* 태그 배지(누르면 그 태그만 보기) */
+.todo-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.todo-tag {
+  padding: 1px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.todo-tag:hover,
+.todo-tag[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* 목록 위 태그(프로젝트) 막대 */
+.tag-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 0 14px 10px;
+}
+
+.tag-bar-label {
+  margin-right: 2px;
+  color: var(--text-subtle);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.tag-chip {
+  --p: 0%;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  /* 아래쪽 얇은 막대로 진행률을 보여 준다 */
+  background:
+    linear-gradient(var(--accent), var(--accent)) left bottom / var(--p) 2px no-repeat,
+    var(--surface);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tag-chip:hover {
+  color: var(--text);
+}
+
+.tag-chip[aria-pressed="true"] {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+  color: var(--accent);
+}
+
+.tag-chip[data-alert="true"] .tag-chip-count {
+  color: var(--danger);
+}
+
+.tag-chip-count {
+  color: var(--text-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 편집 폼: 반복 · 태그 */
+.edit-extra select,
+.edit-tags {
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+
+.edit-tags-field {
+  flex: 1 1 180px;
+}
+
+.edit-tags {
+  flex: 1;
+  min-width: 0;
+}
+
+@media (prefers-color-scheme: dark) {
+  .todo-repeat,
+  .composer-chip[data-kind="repeat"] {
+    color: #2dd4bf;
+  }
+}
+
+/* ================================================================== 업무 도구: 오늘 브리핑 */
+
+/* 브리핑은 할 일 목록 화면에서만 */
+body:not([data-view="list"]) .briefing {
+  display: none;
+}
+
+.briefing {
+  margin-bottom: 16px;
+  padding: 14px 16px;
+}
+
+.brief-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.brief-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.brief-summary {
+  flex: 1;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.brief-toggle {
+  margin-left: auto;
+}
+
+.brief-body {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.brief-lines {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.brief-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--surface-muted);
+  font-size: 13.5px;
+}
+
+.brief-label {
+  flex: none;
+  font-weight: 700;
+}
+
+.brief-items {
+  flex: 1 1 200px;
+  min-width: 0;
+  color: var(--text-muted);
+}
+
+.brief-line[data-tone="overdue"] {
+  background: var(--danger-soft);
+}
+
+.brief-line[data-tone="overdue"] .brief-label {
+  color: var(--danger);
+}
+
+.brief-line[data-tone="today"] {
+  background: var(--warning-soft);
+}
+
+.brief-line[data-tone="today"] .brief-label {
+  color: var(--warning);
+}
+
+.brief-line[data-tone="meeting"] .brief-label,
+.brief-line[data-tone="soon"] .brief-label {
+  color: var(--accent);
+}
+
+.brief-line[data-tone="doing"] .brief-label {
+  color: #7c3aed;
+}
+
+.brief-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.brief-link:hover {
+  text-decoration-color: currentColor;
+}
+
+.brief-act {
+  margin-left: auto;
+  text-decoration: none;
+}
+
+.brief-empty {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13.5px;
+}
+
+.brief-close {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.brief-close-title {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.brief-close .brief-act {
+  margin-left: 0;
+}
+
+.brief-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.brief-tool {
+  text-decoration: none;
+}
+
+#brief-notify-btn.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.brief-notify {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.brief-notify-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.brief-time {
+  width: auto;
+  height: 32px;
+}
+
+.brief-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.brief-notify .text-btn {
+  justify-self: start;
+}
+
+.brief-status {
+  margin: 0;
+  color: var(--accent);
+  font-size: 13px;
+}
+
+.brief-status:empty {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  .brief-line[data-tone="doing"] .brief-label {
+    color: #b794ff;
+  }
+}
+
+/* ================================================================== 업무 도구: 주간 업무 보고 */
+
+body[data-view="report"] .overview,
+body[data-view="report"] .page > .search,
+body[data-view="report"] .page > .search-status,
+body[data-view="report"] .hint,
+body[data-view="report"] .memo-panel,
+body[data-view="report"] .calendar-panel {
+  display: none;
+}
+
+body[data-view="report"] .layout {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "main";
+  max-width: 900px;
+}
+
+body[data-view="report"] .layout > .page {
+  padding-bottom: 120px;
+}
+
+.report-card {
+  display: grid;
+  gap: 14px;
+  padding: 20px;
+}
+
+.report-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.report-head .mt-section-title {
+  margin: 0;
+}
+
+.report-range {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.report-body {
+  display: grid;
+  gap: 14px;
+}
+
+.report-heading {
+  margin: 0 0 6px;
+  padding-bottom: 4px;
+  border-bottom: 2px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.report-list {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.report-list ul {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-muted);
+  font-size: 13px;
+  list-style: "· ";
+}
+
+.report-none {
+  color: var(--text-subtle);
+  list-style: none;
+  margin-left: -20px;
+}
+
+.report-section[data-key="issues"] .report-list > li:not(.report-none) {
+  color: var(--danger);
+}
+
+/* ================================================================== 업무 도구: 회의록 담당자별 보기 */
+
+.mt-assignee-group {
+  display: grid;
+  gap: 6px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  list-style: none;
+}
+
+.mt-assignee-group:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.mt-assignee-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.mt-assignee-name {
+  font-size: 15px;
+}
+
+.mt-assignee-count {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.mt-assignee-count[data-alert="true"] {
+  color: var(--danger);
+}
+
+.mt-request {
+  margin-left: auto;
+}
+
+/* 브리핑 · 담당자별 보기의 작은 버튼은 보조 버튼처럼(파란 버튼이 너무 많아 보이지 않게) */
+.briefing .btn-small,
+.mt-request {
+  border: 1px solid var(--border-strong);
+  background: var(--secondary-bg);
+  box-shadow: var(--shadow-secondary);
+  color: var(--text);
+}
+
+.briefing .btn-small:hover,
+.mt-request:hover {
+  background: var(--secondary-bg-hover);
+  filter: none;
+}
+
+.brief-line[data-tone="overdue"] .brief-act {
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+  color: var(--danger);
+}

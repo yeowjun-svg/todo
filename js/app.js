@@ -13,7 +13,7 @@
   const UNDO_TIMEOUT_MS = 6000;
   const UNDO_SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘Z' : 'Ctrl+Z';
   const FILTER_LABELS = { all: '전체', active: '진행 중', completed: '완료', overdue: '기한 지남' };
-  const SECTION_TITLES = { meetings: '회의록', journal: '일기' };
+  const SECTION_TITLES = { meetings: '회의록', journal: '일기', report: '주간 업무 보고' };
 
   const byId = (id) => document.getElementById(id);
   const els = {
@@ -27,6 +27,8 @@
     form: byId('new-todo-form'),
     input: byId('new-todo'),
     dueInput: byId('new-todo-due'),
+    preview: byId('composer-preview'),
+    tagBar: byId('tag-bar'),
     listHead: byId('list-head'),
     listTitle: byId('list-title'),
     sortButtons: Array.from(document.querySelectorAll('[data-sort]')),
@@ -79,6 +81,7 @@
     subtaskTemplate: byId('subtask-template'),
     meetings: byId('meetings'),
     journal: byId('journal'),
+    report: byId('report'),
     viewTabs: Array.from(document.querySelectorAll('.view-tab')),
   };
 
@@ -109,6 +112,7 @@
   let calYear = Number(today.slice(0, 4)); // 달력에 보이는 연·월
   let calMonth = Number(today.slice(5, 7));
   let calSelected = null; // 달력에서 고른 날짜('YYYY-MM-DD') — 없으면 그 달 전체 목록
+  let tagFilter = null; // 태그(프로젝트)로 거르는 중이면 그 태그
   let query = ''; // 검색어 원문
   let terms = []; // 검색 키워드(소문자)
   let sortMode = loadSortMode();
@@ -116,7 +120,7 @@
   let skipFlip = false; // 끌어서 놓을 때는 자체 애니메이션을 쓰므로 FLIP 생략
   let openSwipeLi = null; // 왼쪽으로 밀어 버튼이 열린 항목
   let suppressClick = false; // 스와이프 직후 따라오는 click 무시
-  let sectionView = sectionOfHash(location.hash); // 'meetings'(#/meetings…) | 'journal'(#/journal…) | null(할 일)
+  let sectionView = sectionOfHash(location.hash); // 'meetings'(#/meetings…) | 'journal'(#/journal…) | 'report'(#/report) | null(할 일)
   let meetingTitles = new Map(); // 회의 id → 회의명(할 일의 '출처 회의' 배지에 쓴다) — meetings.js가 채운다
   const changeListeners = new Set(); // 할 일 목록이 바뀌면 알림 받을 곳(회의록 화면)
 
@@ -137,6 +141,18 @@
   function setTodos(next, undoMessage) {
     if (next === todos) return false;
     const previous = todos;
+    // 반복 할 일: 완료하면 다음 회차를 만들고, 완료를 풀면 거둬들인다
+    const repeated = Core.applyRepeats(next, Date.now(), today);
+    if (repeated !== next && !undoMessage) {
+      const known = new Set(next.map((t) => t.id));
+      const fresh = repeated.filter((t) => !known.has(t.id));
+      if (fresh.length === 1) {
+        undoMessage = `반복 할 일 ‘${fresh[0].title}’ 다음 회차: ${dueWord(fresh[0].dueDate)}`;
+      } else if (fresh.length > 1) {
+        undoMessage = `반복 할 일 ${fresh.length}건의 다음 회차를 만들었어요`;
+      }
+    }
+    next = repeated;
     todos = next;
     els.storageWarning.hidden = Core.saveTodos(storage, STORAGE_KEY, todos);
     if (undoMessage) offerUndo(previous, undoMessage);
@@ -150,8 +166,18 @@
     for (const listener of changeListeners) listener(todos);
   }
 
+  /** 마감일을 짧게: '오늘' · '내일' · '12월 19일 (금)' */
+  function dueWord(date) {
+    if (!date) return '마감 없음';
+    const diff = Core.daysBetween(today, date);
+    if (diff === 0) return '오늘';
+    if (diff === 1) return '내일';
+    const { label } = Core.describeDue(date, today, true);
+    return `${label} (${Core.formatDateLong(date).slice(-2, -1)})`;
+  }
+
   function sectionOfHash(hash) {
-    const match = /^#\/(meetings|journal)(\/|$)/.exec(String(hash || ''));
+    const match = /^#\/(meetings|journal|report)(\/|$)/.exec(String(hash || ''));
     return match ? match[1] : null;
   }
 
@@ -218,6 +244,7 @@
       els.archive.hidden = !archiveView;
       els.meetings.hidden = sectionView !== 'meetings';
       els.journal.hidden = sectionView !== 'journal';
+      els.report.hidden = sectionView !== 'report';
       els.appTitle.textContent = SECTION_TITLES[sectionView] || (archiveView ? '완료한 일' : '할 일');
       for (const tab of els.viewTabs) {
         const active = tab.dataset.view === (sectionView || 'todos');
@@ -232,6 +259,7 @@
         const shown = new Set(
           Core.filterTodos(todos, filter, today)
             .filter((todo) => Core.matchesQuery(todo, terms))
+            .filter((todo) => !tagFilter || Core.hasTag(todo, tagFilter))
             .map((todo) => todo.id)
         );
         collectLeavingItems(shown);
@@ -240,6 +268,7 @@
         renderList(visible);
         matched = shown.size;
       }
+      renderTagBar(archiveView);
       renderStatus(matched, archiveView);
       renderSearchStatus(matched, archiveView);
       renderMemo();
@@ -388,6 +417,27 @@
     li.querySelector('.todo-memo').hidden = !todo.notes;
     const status = li.querySelector('.todo-status');
     status.hidden = Core.getStatus(todo) !== 'doing';
+    const repeat = li.querySelector('.todo-repeat');
+    repeat.hidden = !todo.repeat;
+    repeat.textContent = Core.repeatLabel(todo.repeat);
+    repeat.title = todo.repeat ? `반복: ${Core.repeatLabel(todo.repeat)} — 완료하면 다음 회차가 생겨요` : '';
+    const tagBox = li.querySelector('.todo-tags');
+    const tagKey = (todo.tags || []).join('\u0001') + '\u0002' + (tagFilter || '');
+    tagBox.hidden = !todo.tags || !todo.tags.length;
+    if (tagBox.dataset.key !== tagKey) {
+      tagBox.dataset.key = tagKey;
+      tagBox.replaceChildren(...(todo.tags || []).map((tag) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'todo-tag';
+        b.dataset.tag = tag;
+        b.textContent = '#' + tag;
+        const on = tagFilter !== null && tag.toLowerCase() === tagFilter.toLowerCase();
+        b.setAttribute('aria-pressed', String(on));
+        b.title = on ? '태그 거르기 해제' : `#${tag} 할 일만 보기`;
+        return b;
+      }));
+    }
     const assignee = li.querySelector('.todo-assignee');
     assignee.hidden = !todo.assignee;
     assignee.textContent = todo.assignee;
@@ -592,8 +642,36 @@
     save.className = 'btn-small';
     save.textContent = '저장';
 
+    const extra = document.createElement('div');
+    extra.className = 'edit-row edit-extra';
+    const repeatLabel = document.createElement('label');
+    repeatLabel.className = 'edit-due-field';
+    repeatLabel.append('반복');
+    const repeatSelect = document.createElement('select');
+    repeatSelect.className = 'edit-repeat';
+    for (const [value, text] of [['', '안 함'], ...Core.REPEAT_FREQS.map((f) => [f, Core.REPEAT_LABELS[f]])]) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = text;
+      option.selected = (todo.repeat ? todo.repeat.freq : '') === value;
+      repeatSelect.append(option);
+    }
+    repeatLabel.append(repeatSelect);
+    repeatLabel.hidden = Core.isGroup(todo); // 회의 묶음은 반복할 수 없다
+    const tagLabel = document.createElement('label');
+    tagLabel.className = 'edit-due-field edit-tags-field';
+    tagLabel.append('태그');
+    const tagInput = document.createElement('input');
+    tagInput.type = 'text';
+    tagInput.className = 'edit-tags';
+    tagInput.value = (todo.tags || []).map((t) => '#' + t).join(' ');
+    tagInput.placeholder = '#프로젝트 #분류';
+    tagInput.setAttribute('enterkeyhint', 'done');
+    tagLabel.append(tagInput);
+    extra.append(repeatLabel, tagLabel);
+
     row.append(dueLabel, clear, save);
-    form.append(input, row);
+    form.append(input, row, extra);
     return form;
   }
 
@@ -619,9 +697,10 @@
 
     // 목록 머리 · 푸터
     els.listHead.hidden = !hasTodos;
+    const tagPart = tagFilter ? ` · #${tagFilter}` : '';
     els.listTitle.textContent = terms.length
-      ? `검색 결과 ${visibleCount}건 · ${FILTER_LABELS[filter]}`
-      : `${FILTER_LABELS[filter]} 할 일`;
+      ? `검색 결과 ${visibleCount}건 · ${FILTER_LABELS[filter]}${tagPart}`
+      : `${FILTER_LABELS[filter]} 할 일${tagPart}`;
     for (const button of els.sortButtons) {
       button.setAttribute('aria-pressed', String(button.dataset.sort === sortMode));
     }
@@ -644,6 +723,7 @@
 
   function emptyMessage(hasTodos) {
     if (hasTodos && terms.length) return `‘${query.trim()}’와(과) 일치하는 할 일이 없어요.`;
+    if (hasTodos && tagFilter) return `#${tagFilter} 태그가 붙은 ${filter === 'all' ? '' : FILTER_LABELS[filter] + ' '}할 일이 없어요.`;
     if (!hasTodos) return '아직 할 일이 없어요. 위 입력창에서 첫 할 일을 추가해 보세요.';
     if (filter === 'active') return '진행 중인 할 일이 없어요. 모두 끝냈네요!';
     if (filter === 'overdue') return '기한이 지난 할 일이 없어요.';
@@ -681,6 +761,89 @@
     query = value;
     terms = Core.parseQuery(value);
     render();
+  }
+
+  // ---------------------------------------------------------------- 태그(프로젝트) 거르기
+
+  function setTagFilter(tag) {
+    const next = tag && (!tagFilter || tagFilter.toLowerCase() !== tag.toLowerCase()) ? tag : null;
+    if (next === tagFilter) return;
+    if (editingId !== null) finishEditing({ save: true, restoreFocus: false });
+    tagFilter = next;
+    render();
+    announce(next ? `#${next} 할 일만 보여 줘요.` : '태그 거르기를 해제했어요.');
+  }
+
+  /** 목록 위 태그 막대: 태그마다 남은 일/전체와 진행률. 누르면 그 태그만 본다. */
+  function renderTagBar(archiveView) {
+    const stats = Core.tagStats(todos, today);
+    if (tagFilter && !stats.some((s) => s.tag.toLowerCase() === tagFilter.toLowerCase())) tagFilter = null;
+    els.tagBar.hidden = archiveView || stats.length === 0;
+    if (els.tagBar.hidden) return;
+    const key = JSON.stringify([stats, tagFilter]);
+    if (els.tagBar.dataset.key === key) return;
+    els.tagBar.dataset.key = key;
+    const focusedTag = els.tagBar.contains(document.activeElement) ? document.activeElement.dataset.tag : undefined;
+    const label = document.createElement('span');
+    label.className = 'tag-bar-label';
+    label.textContent = '프로젝트';
+    const all = document.createElement('button');
+    all.type = 'button';
+    all.className = 'tag-chip';
+    all.dataset.tag = '';
+    all.textContent = '전체';
+    all.setAttribute('aria-pressed', String(!tagFilter));
+    const chips = stats.map((s) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'tag-chip';
+      b.dataset.tag = s.tag;
+      const on = Boolean(tagFilter) && s.tag.toLowerCase() === tagFilter.toLowerCase();
+      b.setAttribute('aria-pressed', String(on));
+      const percent = Math.round((s.done / s.total) * 100);
+      b.style.setProperty('--p', percent + '%');
+      const name = document.createElement('span');
+      name.textContent = '#' + s.tag;
+      const count = document.createElement('span');
+      count.className = 'tag-chip-count';
+      count.textContent = `${s.done}/${s.total}`;
+      b.append(name, count);
+      if (s.overdue) b.dataset.alert = 'true';
+      b.setAttribute('aria-label', `#${s.tag}: 전체 ${s.total}건 중 ${s.done}건 완료${s.overdue ? `, 기한 지남 ${s.overdue}건` : ''}`);
+      return b;
+    });
+    els.tagBar.replaceChildren(label, all, ...chips);
+    if (focusedTag !== undefined) els.tagBar.querySelector(`[data-tag="${CSS.escape(focusedTag)}"]`)?.focus();
+  }
+
+  // ---------------------------------------------------------------- 빠른 입력 미리보기
+
+  /** 입력창 문장에서 알아들은 날짜·반복·태그를 아래에 보여 준다. */
+  function renderPreview() {
+    const text = els.input.value;
+    const parsed = text.trim() ? Core.parseQuickInput(text, today) : null;
+    const picked = Core.normalizeDueDate(els.dueInput.value);
+    if (!parsed || !parsed.found) {
+      els.preview.hidden = true;
+      els.preview.textContent = '';
+      return;
+    }
+    const parts = [];
+    const due = picked || parsed.dueDate;
+    if (due) parts.push(['due', '📅 ' + dueWord(due) + (picked && parsed.dueDate && picked !== parsed.dueDate ? ' (고른 날짜)' : '')]);
+    if (parsed.repeat) parts.push(['repeat', '↻ ' + Core.repeatLabel(parsed.repeat)]);
+    for (const tag of parsed.tags) parts.push(['tag', '#' + tag]);
+    const title = document.createElement('span');
+    title.className = 'composer-preview-title';
+    title.textContent = `‘${parsed.title}’`;
+    els.preview.replaceChildren(title, ...parts.map(([kind, label]) => {
+      const span = document.createElement('span');
+      span.className = 'composer-chip';
+      span.dataset.kind = kind;
+      span.textContent = label;
+      return span;
+    }));
+    els.preview.hidden = false;
   }
 
   // ---------------------------------------------------------------- 완료한 일 페이지
@@ -1082,6 +1245,8 @@
     const li = itemEls.get(id);
     const title = li?.querySelector('.edit-input')?.value;
     const dueDate = li?.querySelector('.edit-due')?.value;
+    const repeatValue = li?.querySelector('.edit-repeat')?.value;
+    const tagsValue = li?.querySelector('.edit-tags')?.value;
     editingId = null; // 렌더링 중 발생하는 blur가 다시 저장하지 않도록 먼저 해제
 
     const apply = () => {
@@ -1089,7 +1254,14 @@
       let changed = false;
       if (save && todo && title !== undefined) {
         const deleting = Core.normalizeTitle(title) === '';
-        const next = Core.updateTodo(todos, id, { title, dueDate: dueDate || null });
+        const changes = { title, dueDate: dueDate || null };
+        if (repeatValue !== undefined && !Core.isGroup(todo)) {
+          changes.repeat = repeatValue || null;
+          // 마감일 없이 반복을 켜면 첫 회차 날짜를 잡아 준다
+          if (repeatValue && !changes.dueDate) changes.dueDate = Core.firstRepeatDate({ freq: repeatValue }, today);
+        }
+        if (tagsValue !== undefined) changes.tags = tagsValue;
+        const next = Core.updateTodo(todos, id, changes);
         changed = setTodos(next, deleting ? `‘${todo.title}’ 삭제됨` : undefined);
       }
       if (!changed) render();
@@ -1314,17 +1486,23 @@
   els.form.addEventListener('submit', (event) => {
     event.preventDefault();
     if (composing) return;
-    const title = Core.normalizeTitle(els.input.value);
-    if (!title) {
+    if (!Core.normalizeTitle(els.input.value)) {
       els.input.value = '';
       els.input.focus();
       return;
     }
-    const dueDate = Core.normalizeDueDate(els.dueInput.value);
+    // 문장 속 날짜·반복·태그를 알아듣는다. 날짜 칸에서 고른 날짜가 있으면 그것이 먼저.
+    const parsed = Core.parseQuickInput(els.input.value, today);
+    const title = Core.normalizeTitle(parsed.title);
+    const dueDate = Core.normalizeDueDate(els.dueInput.value) || parsed.dueDate;
     const id = Core.createId();
-    const next = Core.addTodo(todos, title, { id, dueDate });
+    const tags = tagFilter && !parsed.tags.some((t) => t.toLowerCase() === tagFilter.toLowerCase())
+      ? [...parsed.tags, tagFilter] // 태그로 거르는 중에 추가하면 그 태그를 붙인다
+      : parsed.tags;
+    const next = Core.addTodo(todos, title, { id, dueDate, tags, repeat: parsed.repeat });
     els.input.value = '';
     els.dueInput.value = '';
+    renderPreview();
     // 지금 보고 있는 현황에서는 새 항목이 안 보이면 전체 보기로 전환한다.
     if (!Core.filterTodos(next, filter, today).some((todo) => todo.id === id)) setFilter('all');
     // 검색 중인데 새 항목이 검색어와 맞지 않으면, 방금 추가한 일이 안 보이지 않도록 검색을 해제한다.
@@ -1346,14 +1524,23 @@
         added.scrollIntoView({ block: 'nearest', behavior: reducedMotion.matches ? 'auto' : 'smooth' });
       }
     }
-    announce(`‘${title}’ 추가됨` + (dueDate ? `, 마감일 ${Core.formatDateLong(dueDate)}` : ''));
+    announce(`‘${title}’ 추가됨` + (dueDate ? `, 마감일 ${Core.formatDateLong(dueDate)}` : '') +
+      (parsed.repeat ? `, ${Core.repeatLabel(parsed.repeat)} 반복` : '') + (tags.length ? `, 태그 ${tags.map((t) => '#' + t).join(' ')}` : ''));
   });
 
   els.input.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && !event.isComposing && els.input.value) {
       event.preventDefault();
       els.input.value = '';
+      renderPreview();
     }
+  });
+  els.input.addEventListener('input', renderPreview);
+  els.dueInput.addEventListener('change', renderPreview);
+
+  els.tagBar.addEventListener('click', (event) => {
+    const chip = event.target.closest('.tag-chip');
+    if (chip) setTagFilter(chip.dataset.tag || null);
   });
 
   els.list.addEventListener('change', (event) => {
@@ -1398,7 +1585,9 @@
     }
     const id = li.dataset.id;
     const has = (cls) => button.classList.contains(cls);
-    if (has('memo-btn')) {
+    if (has('todo-tag')) {
+      setTagFilter(button.dataset.tag);
+    } else if (has('memo-btn')) {
       selectTodo(id, { focusMemo: true });
     } else if (has('edit-btn')) {
       startEditing(id);
@@ -1820,6 +2009,7 @@
       }
       // 완료한 일 페이지에서는 완료 항목만, 기한 지남 보기에서는 지난 항목만 보이므로 필요하면 전체로
       const todo = findTodo(id);
+      if (tagFilter && !Core.hasTag(todo, tagFilter)) tagFilter = null;
       if ((filter === 'completed' && !todo.completed) || (filter !== 'completed' && filter !== 'all' && !Core.filterTodos([todo], filter, today).length)) {
         filter = 'all';
       }
