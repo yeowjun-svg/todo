@@ -1,0 +1,94 @@
+# PC·휴대폰 동기화 설정 (Supabase)
+
+할 일·회의록·일기를 여러 기기에서 함께 쓰려면 한 번만 아래 설정을 하면 된다.
+Supabase 무료 플랜으로 충분하다. 메뉴 이름은 Supabase 화면이 바뀌면 조금 다를 수 있다.
+
+## 1. 프로젝트 만들기
+
+1. <https://supabase.com> 에 가입하고 **New project**를 누른다.
+2. 이름(예: `todo`), 데이터베이스 비밀번호(아무 긴 값, 앱에는 쓰지 않음), 지역(**Northeast Asia (Seoul)**)을 고르고 만든다.
+
+## 2. 데이터 표 만들기
+
+왼쪽 메뉴 **SQL Editor** → 새 쿼리에 아래를 그대로 붙여 넣고 **Run**.
+
+```sql
+-- 항목 하나(할 일 1개, 회의록 1개, 일기 하루치 …)가 한 줄이다.
+create sequence if not exists public.items_rev_seq;
+
+create table if not exists public.items (
+  user_id    uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  kind       text not null,
+  id         text not null,
+  data       jsonb,
+  deleted    boolean not null default false,
+  rev        bigint not null default nextval('public.items_rev_seq'),
+  updated_at timestamptz not null default now(),
+  primary key (user_id, kind, id)
+);
+
+create index if not exists items_user_rev on public.items (user_id, rev);
+
+-- 바뀔 때마다 rev를 새로 매긴다(다른 기기가 '어디까지 받았는지' 기준).
+create or replace function public.items_touch() returns trigger
+language plpgsql as $$
+begin
+  new.rev := nextval('public.items_rev_seq');
+  new.updated_at := now();
+  return new;
+end $$;
+
+drop trigger if exists items_touch on public.items;
+create trigger items_touch before insert or update on public.items
+  for each row execute function public.items_touch();
+
+-- 로그인한 본인의 줄만 읽고 쓸 수 있다.
+alter table public.items enable row level security;
+
+drop policy if exists "items select own" on public.items;
+drop policy if exists "items insert own" on public.items;
+drop policy if exists "items update own" on public.items;
+create policy "items select own" on public.items for select to authenticated using (auth.uid() = user_id);
+create policy "items insert own" on public.items for insert to authenticated with check (auth.uid() = user_id);
+create policy "items update own" on public.items for update to authenticated
+  using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+grant select, insert, update on public.items to authenticated;
+grant usage on sequence public.items_rev_seq to authenticated;
+```
+
+`Success. No rows returned`가 나오면 된다.
+
+## 3. 내 계정 만들기 (다른 사람은 가입 못 하게)
+
+1. **Authentication → Sign In / Providers**(또는 Settings)에서 **Allow new users to sign up**을 끈다.
+2. **Authentication → Users → Add user → Create new user**에서 이메일·비밀번호를 넣고
+   **Auto Confirm User**를 켠 채 만든다. 이 이메일·비밀번호로 앱에 로그인한다.
+
+## 4. 앱에 연결하기
+
+**Project Settings → API**(또는 **Data API / API Keys**)에서 두 값을 찾는다.
+
+- **Project URL** — `https://xxxxxxxx.supabase.co`
+- **anon / publishable 키** — 공개용 키. 웹페이지에 들어가도 되는 키다.
+
+`js/sync-config.js`의 `url`, `anonKey`에 넣는다.
+**service_role / secret 키는 절대 넣지 않는다**(모든 규칙을 무시하는 관리자 키).
+
+## 5. 휴대폰에서 열기
+
+앱을 인터넷 주소(https)로 올려야 휴대폰에서 열 수 있다. 정적 파일만 있으므로 무료로 올릴 수 있다.
+
+- **GitHub Pages** — 저장소가 공개(public)여야 무료. 코드만 공개되고, 데이터는 Supabase에 있어 공개되지 않는다.
+- **Cloudflare Pages / Netlify** — 비공개 저장소도 무료로 연결 가능.
+
+휴대폰 브라우저에서 주소를 열고 **홈 화면에 추가**하면 앱처럼 쓸 수 있다.
+
+## 동작 방식
+
+- 로그인하면 이 기기의 데이터와 서버 데이터를 항목별로 합친다(처음 로그인할 때 서로 없는 것은 모두 남는다).
+- 고친 내용은 몇 초 안에 올라가고, 다른 기기는 앱을 열 때·다시 볼 때·30초마다 받아 온다.
+- 인터넷이 끊겨도 그대로 쓸 수 있고, 연결되면 맞춘다.
+- 같은 항목을 두 기기에서 맞추기 전에 각각 고쳤다면, 나중에 맞춘 기기 쪽이 남는다.
+  일기는 하루치, 할 일·회의록은 한 건이 한 항목이다.
+- 로그아웃해도 이 기기의 데이터는 지워지지 않는다.

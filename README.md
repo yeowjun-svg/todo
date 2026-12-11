@@ -15,6 +15,13 @@ python -m http.server 8000
 
 ## 기능
 
+### PC·휴대폰 동기화 (화면 오른쪽 위 버튼)
+
+- Supabase(무료 클라우드 DB)에 로그인하면 할 일·회의록·일기가 여러 기기에서 자동으로 맞춰집니다. 설정 방법은 [docs/sync-setup.md](docs/sync-setup.md).
+- 고친 내용은 몇 초 안에 올라가고, 다른 기기는 앱을 열 때·다시 볼 때·30초마다 받아 옵니다. 인터넷이 끊겨도 그대로 쓰고, 연결되면 맞춥니다.
+- 항목(할 일 1건, 회의록 1건, 일기 하루치) 단위로 합치며, 같은 항목을 두 기기에서 각각 고쳤다면 나중에 맞춘 쪽이 남습니다.
+- `js/sync-config.js`가 비어 있으면 동기화 없이 이 기기에만 저장합니다. 휴대폰에서는 홈 화면에 추가해 앱처럼 쓸 수 있습니다.
+
 ### 일기 (상단 탭 → 일기, `#/journal`)
 
 노션처럼 블록으로 쓰는 날짜별 일기입니다. 하루에 한 페이지이고, 그날 있었던 일 · 이슈에 대한 생각 · 결심 · 계획을 적어 두는 용도예요.
@@ -102,9 +109,13 @@ js/docx-template.js 원본 회의록 양식에서 추출한 스타일·번호 �
 js/meetings.js      회의록 화면의 렌더링과 이벤트 처리
 js/journal-core.js  일기 순수 로직 — 블록·단축 표기·/ 메뉴 검색, 할 일 양방향 연동, 검색·모아 보기, 백업·마크다운
 js/journal.js       일기 화면 — 블록 편집기, 달력·검색·백업
+js/sync-config.js   동기화 서버(Supabase) 주소와 공개용 키
+js/sync-core.js     동기화 순수 로직 — 저장소를 항목으로 나누기, 해시 비교, 받기·올리기 계획
+js/sync.js          동기화 — 로그인, 서버와 주고받기, 상태 버튼
 tests/index.html    todo-core 단위 테스트 (브라우저로 열면 실행)
 tests/meeting.html  meeting-core · Word 생성 단위 테스트
 tests/journal.html  journal-core 단위 테스트
+tests/sync.html     sync-core 단위 테스트
 ```
 
 `app.js`는 `window.TodoApp`으로 할 일 목록을 읽고 바꾸는 창구를 열어 두고, 회의록 화면(`meetings.js`)과 일기 화면(`journal.js`)은 이 창구로만 할 일을 등록하거나 상태를 바꿉니다.
@@ -113,8 +124,8 @@ tests/journal.html  journal-core 단위 테스트
 
 ## 테스트
 
-`tests/index.html`(할 일), `tests/meeting.html`(회의록·Word), `tests/journal.html`(일기)을 브라우저로 열면 단위 테스트가 실행되고 결과가 표시됩니다.
+`tests/index.html`(할 일), `tests/meeting.html`(회의록·Word), `tests/journal.html`(일기), `tests/sync.html`(동기화)을 브라우저로 열면 단위 테스트가 실행되고 결과가 표시됩니다.
 
 ## 데이터
 
-할 일 목록은 브라우저 `localStorage`의 `todo-app/todos/v1` 키에, 회의록은 `todo-app/meetings/v1`, 저장 전 초안은 `todo-app/meeting-draft/v1`, 일기는 `todo-app/journal/v1` 키에 저장됩니다. 이전 버전의 할 일 데이터는 그대로 읽히며(상태 ‘미완’, 회의 연결 없음으로 간주), 할 일에는 `doing`(진행 중)·`meetingId`(회의 묶음)·`assignee`(담당자) 필드가 더해졌고, 회의 묶음의 단계는 `doing`·`dueDate`·`assignee`를 더 가집니다(단계 id = 액션 아이템 id). 회의록은 `todoId`로 묶음 할 일을 가리킵니다. 일기에서 등록한 할 일은 `journalDate`(일기 날짜)를 가지고, 일기의 할 일 블록은 `todoId`로 그 할 일을 가리킵니다. 브라우저 사이트 데이터를 지우면 목록도 함께 지워집니다.
+할 일 목록은 브라우저 `localStorage`의 `todo-app/todos/v1` 키에, 회의록은 `todo-app/meetings/v1`, 저장 전 초안은 `todo-app/meeting-draft/v1`, 일기는 `todo-app/journal/v1` 키에 저장됩니다. 이전 버전의 할 일 데이터는 그대로 읽히며(상태 ‘미완’, 회의 연결 없음으로 간주), 할 일에는 `doing`(진행 중)·`meetingId`(회의 묶음)·`assignee`(담당자) 필드가 더해졌고, 회의 묶음의 단계는 `doing`·`dueDate`·`assignee`를 더 가집니다(단계 id = 액션 아이템 id). 회의록은 `todoId`로 묶음 할 일을 가리킵니다. 일기에서 등록한 할 일은 `journalDate`(일기 날짜)를 가지고, 일기의 할 일 블록은 `todoId`로 그 할 일을 가리킵니다. 동기화 로그인 정보는 `todo-app/sync/session/v1`, 마지막으로 맞춘 상태(항목별 해시)는 `todo-app/sync/state/v1`에 둡니다. 동기화를 쓰지 않을 때 브라우저 사이트 데이터를 지우면 목록도 함께 지워집니다.

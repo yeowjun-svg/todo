@@ -13,6 +13,11 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Mona+Sans:wght@500;600;700&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
   <link rel="stylesheet" href="css/style.css">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="할 일">
 </head>
 <body>
   <div class="layout">
@@ -54,6 +59,9 @@
     <header class="app-header">
       <p class="app-date"><time id="today"></time></p>
       <h1 class="app-title" id="app-title">할 일</h1>
+      <button class="sync-btn" id="sync-button" type="button" data-status="off" aria-haspopup="dialog">
+        <span class="sync-dot" aria-hidden="true"></span><span id="sync-label">동기화 꺼짐</span>
+      </button>
       <nav class="view-tabs" aria-label="화면 전환">
         <a class="view-tab" data-view="todos" href="#/">할 일</a>
         <a class="view-tab" data-view="meetings" href="#/meetings">회의록</a>
@@ -549,6 +557,38 @@
       </div>
     </form>
   </dialog>
+  <dialog class="mt-dialog sync-dialog" id="sync-dialog" aria-labelledby="sync-dialog-title">
+    <h2 class="mt-dialog-title" id="sync-dialog-title">PC·휴대폰 동기화</h2>
+    <div id="sync-off">
+      <p class="mt-dialog-message">아직 동기화 서버가 설정되지 않았어요. 지금은 할 일·회의록·일기가 이 기기에만 저장돼요.</p>
+      <p class="mt-dialog-message">설정 방법은 <code>docs/sync-setup.md</code>에 있어요.</p>
+      <div class="mt-dialog-actions"><button class="btn-primary" type="button" data-sync-close>닫기</button></div>
+    </div>
+    <form class="sync-form" id="sync-form" hidden>
+      <p class="mt-dialog-message">로그인하면 이 기기의 할 일·회의록·일기가 다른 기기와 자동으로 맞춰져요.</p>
+      <label class="sync-field">이메일
+        <input id="sync-email" type="email" autocomplete="username" inputmode="email" required>
+      </label>
+      <label class="sync-field">비밀번호
+        <input id="sync-password" type="password" autocomplete="current-password" required>
+      </label>
+      <p class="sync-error" id="sync-error" role="alert"></p>
+      <div class="mt-dialog-actions">
+        <button class="text-btn" type="button" data-sync-close>닫기</button>
+        <button class="btn-primary" id="sync-login" type="submit">로그인</button>
+      </div>
+    </form>
+    <div id="sync-account" hidden>
+      <p class="sync-who"><span id="sync-who"></span>(으)로 로그인됨</p>
+      <p class="mt-dialog-message" id="sync-detail"></p>
+      <p class="mt-dialog-message">고친 내용은 몇 초 안에 올라가고, 다른 기기는 앱을 열거나 30초마다 받아 와요.</p>
+      <div class="mt-dialog-actions">
+        <button class="text-btn" id="sync-logout" type="button">로그아웃</button>
+        <button class="btn-secondary" id="sync-now" type="button">지금 동기화</button>
+        <button class="btn-primary" type="button" data-sync-close>닫기</button>
+      </div>
+    </div>
+  </dialog>
   <div class="toast" id="toast" hidden>
     <span class="toast-message" id="toast-message"></span>
     <button class="toast-undo" id="toast-undo" type="button">되돌리기</button>
@@ -658,5 +698,8 @@
   <script src="js/app.js"></script>
   <script src="js/meetings.js"></script>
   <script src="js/journal.js"></script>
+  <script src="js/sync-config.js"></script>
+  <script src="js/sync-core.js"></script>
+  <script src="js/sync.js"></script>
 </body>
 </html>

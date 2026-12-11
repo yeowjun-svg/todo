@@ -4311,3 +4311,106 @@ body.jr-dragging * {
     background: color-mix(in srgb, #facc15 25%, transparent);
   }
 }
+
+/* ================================================================== 기기 간 동기화 */
+
+.app-header {
+  position: relative;
+}
+
+.sync-btn {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sync-btn:hover {
+  color: var(--text);
+}
+
+.sync-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.sync-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-subtle);
+}
+
+.sync-btn[data-status="ok"] .sync-dot { background: #16a34a; }
+.sync-btn[data-status="syncing"] .sync-dot { background: var(--accent); animation: sync-pulse 1s ease-in-out infinite; }
+.sync-btn[data-status="offline"] .sync-dot { background: var(--warning); }
+.sync-btn[data-status="error"] .sync-dot { background: var(--danger); }
+.sync-btn[data-status="error"] { color: var(--danger); }
+
+@keyframes sync-pulse {
+  50% { opacity: 0.3; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sync-btn[data-status="syncing"] .sync-dot { animation: none; }
+}
+
+.sync-field {
+  display: grid;
+  gap: 4px;
+  margin: 10px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.sync-field input {
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 400;
+}
+
+.sync-field input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+.sync-error {
+  min-height: 1.2em;
+  margin: 8px 0 0;
+  color: var(--danger);
+  font-size: 13px;
+}
+
+.sync-error:empty {
+  min-height: 0;
+}
+
+.sync-who {
+  margin: 0 0 6px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.sync-dialog .btn-secondary {
+  min-height: 36px;
+}
