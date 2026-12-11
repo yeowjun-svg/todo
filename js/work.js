@@ -1,7 +1,7 @@
 /**
  * 업무 도구 화면(DOM 계층). 계산은 WorkCore, 할 일은 TodoApp 창구, 일기는 JournalApp 창구로만 바꾼다.
  *
- *  - 오늘 브리핑(할 일 화면 위): 기한 지남 · 오늘 마감 · 오늘 회의 · 일기의 남은 계획 · 하루 마무리
+ *  - 오늘 브리핑(할 일 화면 위): 기한 지남 · 오늘 마감 · 일기의 남은 계획 · 하루 마무리
  *  - 주간 업무 보고(#/report): 글로 복사 · Word로 저장
  *  - 캘린더로 내보내기(.ics) · 마감 알림(앱이 열려 있을 때)
  */
@@ -10,12 +10,10 @@
 
   const W = window.WorkCore;
   const Core = window.TodoCore;
-  const M = window.MeetingCore;
   const J = window.JournalCore;
   const App = window.TodoApp;
   const Docx = window.DocxExport;
 
-  const MEETINGS_KEY = 'todo-app/meetings/v1';
   const JOURNAL_KEY = 'todo-app/journal/v1';
   const BRIEF_KEY = 'todo-app/briefing/v1'; // { collapsed } — 이 기기에만
   const NOTIFY_KEY = 'todo-app/notify/v1'; // { enabled, time, last } — 이 기기에만
@@ -70,10 +68,6 @@
     } catch {
       /* 저장소를 못 써도 이번 세션 동안은 동작 */
     }
-  }
-
-  function meetings() {
-    return M.loadMeetings(storage, MEETINGS_KEY);
   }
 
   function journal() {
@@ -174,14 +168,12 @@
   function renderBriefing() {
     if (!isListView()) return;
     const now = today();
-    const allMeetings = meetings();
-    const b = W.buildBriefing({ todos: App.getTodos(), meetings: allMeetings, journal: journal(), today: now });
+    const b = W.buildBriefing({ todos: App.getTodos(), journal: journal(), today: now });
     const collapsed = briefState().collapsed;
 
     const counts = [];
     if (b.overdue.length) counts.push(`기한 지남 ${b.overdue.length}`);
     if (b.dueToday.length) counts.push(`오늘 마감 ${b.dueToday.length}`);
-    if (b.meetingsToday.length) counts.push(`회의 ${b.meetingsToday.length}`);
     els.summary.textContent = collapsed ? counts.join(' · ') || '밀린 일 없음' : '';
     els.toggle.textContent = collapsed ? '펼치기' : '접기';
     els.toggle.setAttribute('aria-expanded', String(!collapsed));
@@ -191,21 +183,9 @@
 
     const lines = [];
     if (b.overdue.length) {
-      const movable = b.overdue.some((t) => !Core.isGroup(t));
-      lines.push(line('overdue', `기한 지남 ${b.overdue.length}건`, todoLinks(b.overdue),
-        movable ? actionButton('모두 오늘로', 'overdue-today') : null));
+      lines.push(line('overdue', `기한 지남 ${b.overdue.length}건`, todoLinks(b.overdue), actionButton('모두 오늘로', 'overdue-today')));
     }
     if (b.dueToday.length) lines.push(line('today', `오늘 마감 ${b.dueToday.length}건`, todoLinks(b.dueToday)));
-    for (const { meeting, time, agenda } of b.meetingsToday) {
-      const frag = document.createDocumentFragment();
-      const a = document.createElement('a');
-      a.className = 'brief-link';
-      a.href = '#/meetings/' + encodeURIComponent(meeting.id);
-      a.textContent = (meeting.title.trim() || '회의') + ' 후속';
-      frag.append(...(time ? [time + ' '] : []), a);
-      if (agenda) frag.append(` — 안건: ${agenda}`);
-      lines.push(line('meeting', '오늘 회의', frag));
-    }
     if (b.dueTomorrow.length) lines.push(line('soon', `내일 마감 ${b.dueTomorrow.length}건`, todoLinks(b.dueTomorrow)));
     if (b.doing.length) lines.push(line('doing', `진행 중 ${b.doing.length}건`, todoLinks(b.doing)));
     if (b.journalPlans.length) {
@@ -223,7 +203,7 @@
     els.empty.hidden = lines.length > 0;
 
     // 하루 마무리: 오늘 끝낸 일을 일기에 · 오늘까지인 남은 일을 내일로
-    const remaining = App.getTodos().filter((t) => !t.completed && !Core.isGroup(t) && t.dueDate && t.dueDate <= now);
+    const remaining = App.getTodos().filter((t) => !t.completed && t.dueDate && t.dueDate <= now);
     const parts = [];
     const title = document.createElement('span');
     title.className = 'brief-close-title';
@@ -261,10 +241,10 @@
     const now = today();
     if (button.dataset.act === 'overdue-today') {
       const before = App.getTodos();
-      const n = before.filter((t) => !t.completed && !Core.isGroup(t) && t.dueDate && t.dueDate < now).length;
+      const n = before.filter((t) => !t.completed && t.dueDate && t.dueDate < now).length;
       App.update((todos) => W.moveOverdueToToday(todos, now), `기한 지난 할 일 ${n}건의 마감을 오늘로 옮겼어요`);
     } else if (button.dataset.act === 'to-tomorrow') {
-      const n = App.getTodos().filter((t) => !t.completed && !Core.isGroup(t) && t.dueDate && t.dueDate <= now).length;
+      const n = App.getTodos().filter((t) => !t.completed && t.dueDate && t.dueDate <= now).length;
       App.update((todos) => W.moveRemainingToTomorrow(todos, now), `오늘까지인 남은 할 일 ${n}건을 내일로 미뤘어요`);
     } else if (button.dataset.act === 'journal-log') {
       const lines = W.completedLines(App.getTodos(), now);
@@ -285,14 +265,14 @@
 
   els.ics.addEventListener('click', () => {
     const settings = notifySettings();
-    const { text, count } = W.buildIcs({ todos: App.getTodos(), meetings: meetings(), today: today(), alarm: settings.time });
+    const { text, count } = W.buildIcs({ todos: App.getTodos(), alarm: settings.time });
     if (!count) {
-      showStatus(els.status, '캘린더로 보낼 일정이 없어요. 마감일이 있는 할 일이나 다음 회의 날짜가 있어야 해요.');
+      showStatus(els.status, '캘린더로 보낼 일정이 없어요. 마감일이 있는 남은 할 일이 있어야 해요.');
       return;
     }
     Docx.downloadBytes(text, `할일_캘린더_${today().replace(/-/g, '')}.ics`, 'text/calendar;charset=utf-8');
     showStatus(els.status,
-      `일정 ${count}건을 캘린더 파일로 받았어요. 파일을 열면 휴대폰·구글·아웃룩 캘린더에 추가돼요(마감일 ${settings.time} 알림 포함). ` +
+      `할 일 ${count}건을 캘린더 파일로 받았어요. 파일을 열면 휴대폰·구글·아웃룩 캘린더에 추가돼요(마감일 ${settings.time} 알림 포함). ` +
       '바뀐 일정은 다시 내보내 주세요.');
   });
 
@@ -319,11 +299,10 @@
 
   /** 오늘 알릴 내용(없으면 null) */
   function notifyBody() {
-    const b = W.buildBriefing({ todos: App.getTodos(), meetings: meetings(), journal: null, today: today() });
+    const b = W.buildBriefing({ todos: App.getTodos(), today: today() });
     const lines = [];
     if (b.overdue.length) lines.push(`기한 지남 ${b.overdue.length}건: ${b.overdue.slice(0, 2).map((t) => t.title).join(', ')}${b.overdue.length > 2 ? ' 외' : ''}`);
     if (b.dueToday.length) lines.push(`오늘 마감 ${b.dueToday.length}건: ${b.dueToday.slice(0, 2).map((t) => t.title).join(', ')}${b.dueToday.length > 2 ? ' 외' : ''}`);
-    for (const m of b.meetingsToday) lines.push(`오늘 회의${m.time ? ' ' + m.time : ''}: ${m.meeting.title.trim() || '회의'} 후속`);
     return lines.length ? lines.join('\n') : null;
   }
 
@@ -417,7 +396,7 @@
   // ---------------------------------------------------------------- 주간 업무 보고
 
   function currentReport() {
-    return W.buildWeeklyReport({ todos: App.getTodos(), meetings: meetings(), weekStart: reportWeek, today: today() });
+    return W.buildWeeklyReport({ todos: App.getTodos(), weekStart: reportWeek, today: today() });
   }
 
   function renderReport() {
@@ -492,7 +471,7 @@
   App.onChange(refresh);
   window.addEventListener('hashchange', () => setTimeout(refresh, 0)); // app.js가 화면을 바꾼 뒤에
   window.addEventListener('storage', (event) => {
-    if (event.key === null || event.key === MEETINGS_KEY || event.key === JOURNAL_KEY || event.key === BRIEF_KEY) refresh();
+    if (event.key === null || event.key === JOURNAL_KEY || event.key === BRIEF_KEY) refresh();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;

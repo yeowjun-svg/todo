@@ -47,7 +47,7 @@
     };
   }
 
-  const todo = (id, title, completed = false, dueDate = null, subtasks = [], completedAt = null) => ({ id, title, completed, completedAt, dueDate, createdAt: 1, subtasks, notes: '', doing: false, meetingId: null, actionId: null, assignee: '', journalDate: null, tags: [], repeat: null, repeatNextId: null });
+  const todo = (id, title, completed = false, dueDate = null, subtasks = [], completedAt = null) => ({ id, title, completed, completedAt, dueDate, createdAt: 1, subtasks, notes: '', doing: false, assignee: '', journalDate: null, tags: [], repeat: null, repeatNextId: null });
   const sample = () => [todo('a', '장보기'), todo('b', '운동하기', true), todo('c', '책 읽기')];
 
   // ---------------------------------------------------------------- normalizeTitle
@@ -73,7 +73,7 @@
 
   test('addTodo: 새 항목을 맨 앞에 추가', () => {
     const next = Core.addTodo(sample(), '  빨래  ', { id: 'n', now: 99 });
-    assertEqual(next[0], { id: 'n', title: '빨래', completed: false, completedAt: null, dueDate: null, createdAt: 99, subtasks: [], notes: '', doing: false, meetingId: null, actionId: null, assignee: '', journalDate: null, tags: [], repeat: null, repeatNextId: null });
+    assertEqual(next[0], { id: 'n', title: '빨래', completed: false, completedAt: null, dueDate: null, createdAt: 99, subtasks: [], notes: '', doing: false, assignee: '', journalDate: null, tags: [], repeat: null, repeatNextId: null });
     assertEqual(next.length, 4);
   });
 
@@ -229,10 +229,10 @@
     ];
     raw.push({ id: 'd', title: '마감 있음', dueDate: '2027-01-05' }, { id: 'e', title: '이상한 마감', dueDate: '내일' });
     assertEqual(Core.sanitizeTodos(raw), [
-      { id: 'a', title: '정상', completed: true, completedAt: null, dueDate: null, createdAt: 5, subtasks: [], notes: '', doing: false, meetingId: null, actionId: null, assignee: '', journalDate: null, tags: [], repeat: null, repeatNextId: null },
-      { id: 'c', title: '필드 누락', completed: false, completedAt: null, dueDate: null, createdAt: 0, subtasks: [], notes: '', doing: false, meetingId: null, actionId: null, assignee: '', journalDate: null, tags: [], repeat: null, repeatNextId: null },
-      { id: 'd', title: '마감 있음', completed: false, completedAt: null, dueDate: '2027-01-05', createdAt: 0, subtasks: [], notes: '', doing: false, meetingId: null, actionId: null, assignee: '', journalDate: null, tags: [], repeat: null, repeatNextId: null },
-      { id: 'e', title: '이상한 마감', completed: false, completedAt: null, dueDate: null, createdAt: 0, subtasks: [], notes: '', doing: false, meetingId: null, actionId: null, assignee: '', journalDate: null, tags: [], repeat: null, repeatNextId: null },
+      { id: 'a', title: '정상', completed: true, completedAt: null, dueDate: null, createdAt: 5, subtasks: [], notes: '', doing: false, assignee: '', journalDate: null, tags: [], repeat: null, repeatNextId: null },
+      { id: 'c', title: '필드 누락', completed: false, completedAt: null, dueDate: null, createdAt: 0, subtasks: [], notes: '', doing: false, assignee: '', journalDate: null, tags: [], repeat: null, repeatNextId: null },
+      { id: 'd', title: '마감 있음', completed: false, completedAt: null, dueDate: '2027-01-05', createdAt: 0, subtasks: [], notes: '', doing: false, assignee: '', journalDate: null, tags: [], repeat: null, repeatNextId: null },
+      { id: 'e', title: '이상한 마감', completed: false, completedAt: null, dueDate: null, createdAt: 0, subtasks: [], notes: '', doing: false, assignee: '', journalDate: null, tags: [], repeat: null, repeatNextId: null },
     ]);
     assertEqual(Core.sanitizeTodos({ not: 'array' }), []);
   });
@@ -367,7 +367,7 @@
     assert(Core.removeSubtask(todos, 'p', 'zzz') === todos);
   });
 
-  test('sanitizeTodos: 단계 검증(잘못된 항목 제거, 최대 5개)', () => {
+  test('sanitizeTodos: 단계 검증(잘못된 항목 제거, 저장된 단계는 5개가 넘어도 유지)', () => {
     const subtasks = [
       { id: 's1', title: ' 하나 ', completed: true },
       { id: 's1', title: '중복' },
@@ -376,7 +376,7 @@
       ...[3, 4, 5, 6, 7].map((n) => ({ id: 's' + n, title: '단계' + n })),
     ];
     const [result] = Core.sanitizeTodos([{ id: 'p', title: '상위', subtasks }]);
-    assertEqual(result.subtasks.length, 5);
+    assertEqual(result.subtasks.map((x) => x.id), ['s1', 's3', 's4', 's5', 's6', 's7']);
     assertEqual(result.subtasks[0], { id: 's1', title: '하나', completed: true });
     assertEqual(Core.sanitizeTodos([{ id: 'q', title: '단계 필드 없음' }])[0].subtasks, []);
   });
@@ -567,20 +567,21 @@
     assertEqual(Core.getStatus(todos[0]), 'todo');
   });
 
-  test('addTodo: 회의 연결·담당자·상태 옵션', () => {
-    const [a] = Core.addTodo([], '보고서', { meetingId: 'm1', actionId: 'x1', assignee: ' 김철수 ', status: 'doing' });
-    assertEqual([a.meetingId, a.actionId, a.assignee, Core.getStatus(a)], ['m1', 'x1', '김철수', 'doing']);
+  test('addTodo: 담당자·상태 옵션', () => {
+    const [a] = Core.addTodo([], '보고서', { assignee: ' 김철수 ', status: 'doing' });
+    assertEqual([a.assignee, Core.getStatus(a)], ['김철수', 'doing']);
+    assert(!('meetingId' in a) && !('actionId' in a), '회의 필드 없음');
     const [b] = Core.addTodo([], '끝난 일', { status: 'done', now: 7 });
     assertEqual([b.completed, b.completedAt, b.doing], [true, 7, false]);
   });
 
-  test('sanitizeTodos: 회의 필드 유지, 완료 항목의 진행 표시는 버림', () => {
+  test('sanitizeTodos: 담당자 유지, 완료 항목의 진행 표시는 버림', () => {
     const [a, b] = Core.sanitizeTodos([
-      { id: 'a', title: 'A', doing: true, meetingId: 'm', actionId: 'x', assignee: '이영희' },
-      { id: 'b', title: 'B', completed: true, doing: true, meetingId: 3 },
+      { id: 'a', title: 'A', doing: true, assignee: '이영희' },
+      { id: 'b', title: 'B', completed: true, doing: true },
     ]);
-    assertEqual([a.doing, a.meetingId, a.actionId, a.assignee], [true, 'm', 'x', '이영희']);
-    assertEqual([b.doing, b.meetingId], [false, null]);
+    assertEqual([a.doing, a.assignee], [true, '이영희']);
+    assertEqual(b.doing, false);
   });
 
   test('검색은 담당자도 찾는다', () => {
@@ -588,76 +589,36 @@
     assert(Core.matchesQuery(a, Core.parseQuery('철수')), '담당자 검색');
   });
 
-  // ---------------------------------------------------------------- 회의 묶음
+  // ---------------------------------------------------------------- 예전 회의 묶음 → 일반 할 일
 
-  const items = () => [
-    { id: 'a1', title: '테스트', dueDate: '2026-12-20', assignee: '이영희', status: 'todo' },
-    { id: 'a2', title: '일정 확인', dueDate: '2026-12-12', assignee: '박민수', status: 'doing' },
-    { id: 'a3', title: '수량표', dueDate: null, assignee: '', status: 'todo' },
-  ];
-
-  test('syncMeetingGroup: 회의 하나 = 할 일 하나, 액션은 단계로', () => {
-    const before = [todo('x', '기존')];
-    const todos = Core.syncMeetingGroup(before, { todoId: 'g', meetingId: 'm', title: '주간 회의', items: items() }, 5);
-    assertEqual(todos.length, 2);
-    const g = todos[0];
-    assertEqual([g.id, g.title, g.meetingId, g.subtasks.length], ['g', '주간 회의', 'm', 3]);
-    assertEqual(g.subtasks[1], { id: 'a2', title: '일정 확인', completed: false, doing: true, dueDate: '2026-12-12', assignee: '박민수' });
-    assertEqual(g.dueDate, '2026-12-12', '가장 이른 미완료 기한');
-    assertEqual(Core.getStatus(g), 'doing', '진행 중인 액션이 있으면 진행');
-    assert(Core.isGroup(g) && !Core.isGroup(before[0]), 'isGroup');
-  });
-
-  test('syncMeetingGroup: 내용은 맞추고 상태는 유지, 빠진 액션은 삭제, 같으면 원본', () => {
-    let todos = Core.syncMeetingGroup([], { todoId: 'g', meetingId: 'm', title: '회의', items: items() });
-    todos = Core.setSubtaskStatus(todos, 'g', 'a1', 'done');
-    const changed = items().filter((i) => i.id !== 'a3').map((i) => (i.id === 'a1' ? { ...i, title: '테스트(수정)', status: 'todo' } : i));
-    todos = Core.syncMeetingGroup(todos, { todoId: 'g', meetingId: 'm', title: '회의', items: changed });
-    const g = todos[0];
-    assertEqual(g.subtasks.map((s) => s.id), ['a1', 'a2']);
-    assertEqual([g.subtasks[0].title, g.subtasks[0].completed], ['테스트(수정)', true], '상태는 할 일 쪽 유지');
-    assert(Core.syncMeetingGroup(todos, { todoId: 'g', meetingId: 'm', title: '회의', items: changed }) === todos, '같으면 원본');
-  });
-
-  test('setSubtaskStatus: 모두 완료되면 묶음 완료, 하나라도 풀리면 미완료', () => {
-    let todos = Core.syncMeetingGroup([], { todoId: 'g', meetingId: 'm', title: '회의', items: items() });
-    for (const id of ['a1', 'a2', 'a3']) todos = Core.setSubtaskStatus(todos, 'g', id, 'done', 9);
-    assertEqual([todos[0].completed, todos[0].completedAt, todos[0].dueDate], [true, 9, null]);
-    todos = Core.setSubtaskStatus(todos, 'g', 'a3', 'todo');
-    assertEqual([Core.getStatus(todos[0]), todos[0].dueDate], ['doing', null]);
-    todos = Core.setSubtaskStatus(todos, 'g', 'a1', 'todo');
-    assertEqual(todos[0].dueDate, '2026-12-20', '다시 열린 액션의 기한');
-  });
-
-  test('묶음 체크 → 모든 액션 완료, 체크 해제 → 모두 미완', () => {
-    let todos = Core.syncMeetingGroup([], { todoId: 'g', meetingId: 'm', title: '회의', items: items() });
-    todos = Core.toggleTodo(todos, 'g', 3);
-    assert(todos[0].completed && todos[0].subtasks.every((s) => s.completed && !s.doing), '모두 완료');
-    todos = Core.toggleTodo(todos, 'g', 4);
-    assert(!todos[0].completed && todos[0].subtasks.every((s) => !s.completed && !s.doing), '모두 미완');
-  });
-
-  test('묶음의 단계를 체크로 완료(toggleSubtask)해도 묶음 상태를 다시 계산', () => {
-    let todos = Core.syncMeetingGroup([], { todoId: 'g', meetingId: 'm', title: '회의', items: items() });
-    todos = Core.toggleSubtask(todos, 'g', 'a2');
-    assertEqual([todos[0].subtasks[1].completed, todos[0].subtasks[1].doing], [true, false]);
-    assertEqual(todos[0].dueDate, '2026-12-20');
-  });
-
-  test('sanitizeTodos: 묶음은 단계 5개 제한 없음, 담당자·기한 유지 / 일반 할 일은 그대로', () => {
-    const subtasks = Array.from({ length: 8 }, (_, i) => ({ id: 's' + i, title: 'S' + i, dueDate: '2026-12-1' + i, assignee: 'A', doing: true }));
-    const [g, n] = Core.sanitizeTodos([
-      { id: 'g', title: '회의', meetingId: 'm', subtasks },
-      { id: 'n', title: '일반', subtasks },
+  test('sanitizeTodos: 예전 회의 묶음은 일반 할 일로, 액션의 담당자·기한·진행 중은 단계 이름에 붙인다', () => {
+    const [g] = Core.sanitizeTodos([{
+      id: 'g', title: '주간 회의', meetingId: 'm', actionId: null, completed: false, doing: true, dueDate: '2026-12-12', repeat: { freq: 'daily' },
+      subtasks: [
+        { id: 'a1', title: '테스트', completed: true, dueDate: '2026-12-20', assignee: '이영희', doing: false },
+        { id: 'a2', title: '일정 확인', completed: false, dueDate: '2026-12-12', assignee: '박민수', doing: true },
+        { id: 'a3', title: '수량표', completed: false, dueDate: null, assignee: '' },
+      ],
+    }]);
+    assert(!('meetingId' in g) && !('actionId' in g), '회의 필드 없음');
+    assertEqual([g.title, g.completed, g.doing, g.dueDate], ['주간 회의', false, true, '2026-12-12']);
+    assertEqual(g.subtasks, [
+      { id: 'a1', title: '테스트 (이영희 · 12/20까지)', completed: true },
+      { id: 'a2', title: '일정 확인 (박민수 · 12/12까지 · 진행 중)', completed: false },
+      { id: 'a3', title: '수량표', completed: false },
     ]);
-    assertEqual([g.subtasks.length, g.subtasks[0].dueDate, g.subtasks[0].assignee, g.subtasks[0].doing], [8, '2026-12-10', 'A', true]);
-    assertEqual(n.subtasks.length, 5);
-    assertEqual(n.subtasks[0], { id: 's0', title: 'S0', completed: false });
+    assertEqual(g.repeat, { freq: 'daily' }, '이제는 반복도 달 수 있다');
+    const again = Core.sanitizeTodos([g])[0];
+    assertEqual(again, g, '두 번 읽어도 같다(이름이 또 붙지 않음)');
   });
 
-  test('검색은 묶음 단계의 담당자도 찾는다', () => {
-    const [g] = Core.syncMeetingGroup([], { todoId: 'g', meetingId: 'm', title: '회의', items: items() });
-    assert(Core.matchesQuery(g, Core.parseQuery('박민수')), '단계 담당자');
+  test('sanitizeTodos: 단계가 5개를 넘는 예전 묶음도 잃지 않는다(새로 추가는 5개까지)', () => {
+    const subtasks = Array.from({ length: 8 }, (_, i) => ({ id: 's' + i, title: 'S' + i, assignee: 'A' }));
+    const [g] = Core.sanitizeTodos([{ id: 'g', title: '회의', meetingId: 'm', subtasks }]);
+    assertEqual(g.subtasks.length, 8);
+    assertEqual(g.subtasks[0], { id: 's0', title: 'S0 (A)', completed: false });
+    assertEqual(Core.sanitizeTodos([g])[0].subtasks.length, 8, '다시 읽어도 8개');
+    assertEqual(Core.addSubtask([g], 'g', '하나 더')[0].subtasks.length, 8, '5개 넘으면 더 추가하지 않음');
   });
 
   // ---------------------------------------------------------------- 태그 · 반복 · 빠른 입력
@@ -711,11 +672,6 @@
     todos = Core.toggleTodo(todos, nextId, 2);
     todos = Core.applyRepeats(Core.toggleTodo(todos, 'r', 3), 3, '2026-12-12');
     assert(todos.some((t) => t.id === nextId), '끝낸 회차는 그대로');
-  });
-
-  test('회의 묶음에는 반복을 달 수 없다', () => {
-    const todos = Core.syncMeetingGroup([], { todoId: 'g', meetingId: 'm', title: '회의', items: [{ id: 'a', title: '일' }] });
-    assertEqual(Core.updateTodo(todos, 'g', { repeat: 'daily' })[0].repeat, null);
   });
 
   test('저장소에서 읽을 때 태그·반복을 검증한다', () => {

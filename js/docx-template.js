@@ -1,4 +1,4 @@
-/* 회의록 Word 양식의 서식 파일(스타일·번호 매기기·테마 등). 회의록 폴더의 원본 .docx에서 추출했다. 직접 고치지 말 것. */
+/* Word 서식 파일(스타일·번호 매기기·테마 등). 예전 회의록 양식 원본 .docx에서 추출했다. 주간보고 Word에 쓴다. 직접 고치지 말 것. */
 (function (global) {
   'use strict';
   global.DocxTemplate = Object.freeze({

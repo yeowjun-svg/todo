@@ -1,9 +1,10 @@
 /**
  * SyncCore — 기기 간 동기화의 순수 로직 (DOM·네트워크에 의존하지 않음).
  *
- * 앱의 세 저장소(할 일·회의록·일기)를 '항목' 단위로 쪼개서 서버의 행 하나씩과 맞춘다.
+ * 앱의 저장소(할 일·일기, 그리고 예전 회의록 데이터)를 '항목' 단위로 쪼개서 서버의 행 하나씩과 맞춘다.
  *   항목 키 = `${kind}:${id}`
- *     todo:<할 일 id>, meeting:<회의록 id>, journal:<YYYY-MM-DD>,
+ *     todo:<할 일 id>, meeting:<회의록 id>(회의록 기능은 없앴지만 이미 저장된 기록은 잃지 않게 그대로 오간다),
+ *     journal:<YYYY-MM-DD>,
  *     journal-template:template(일기 양식), meta:todo-order(할 일 순서 = id 배열)
  *
  * 마지막으로 서버와 맞췄던 상태를 항목별 해시(base)로 기억해 두고,
