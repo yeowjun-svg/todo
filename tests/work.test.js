@@ -133,6 +133,17 @@
     assert(text.split('\r\n').every((l) => new TextEncoder().encode(l).length <= 75), '75바이트 접기');
   });
 
+  test('캘린더 파일: 구독용은 메모를 빼고, 비교 값은 만든 시각을 무시한다', () => {
+    const todos = Core.updateTodo(Core.addTodo([], '보고', { id: 'm', dueDate: '2026-12-20', tags: ['A'] }), 'm', { notes: '비밀 메모' });
+    assert(todos[0].notes === '비밀 메모', '메모 준비');
+    const withNotes = W.buildIcs({ todos, now: 1 }).text;
+    const feed = W.buildIcs({ todos, now: 1, notes: false }).text;
+    assert(withNotes.includes('비밀 메모') && !feed.includes('비밀 메모'), '메모 빼기');
+    assert(feed.includes('DESCRIPTION:#A'), '태그는 남김');
+    const later = W.buildIcs({ todos, now: 99999999, notes: false }).text;
+    assert(feed !== later && W.icsFingerprint(feed) === W.icsFingerprint(later), '만든 시각만 다르면 같은 값');
+  });
+
   test('캘린더 파일: 긴 한글 제목은 글자가 깨지지 않게 접는다', () => {
     const todos = Core.addTodo([], '가'.repeat(60), { id: 'l', dueDate: '2026-12-20' });
     const { text } = W.buildIcs({ todos, alarm: null });

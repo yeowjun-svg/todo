@@ -240,6 +240,32 @@
     return { user_id: userId, kind, id, data: data === null ? null : data, deleted: data === null };
   }
 
+  // ---------------------------------------------------------------- 구글 캘린더 구독 파일
+
+  /** 구독 파일을 두는 저장 공간(Supabase Storage 공개 버킷) 이름 */
+  const CALENDAR_BUCKET = 'calendar';
+
+  /** 추측할 수 없는 파일 이름용 글자: 무작위 바이트(Uint8Array) → 소문자 16진수 */
+  function calendarToken(bytes) {
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  /** 버킷 안 경로: '<사용자 id>/<토큰>.ics' (사용자 폴더에만 쓸 수 있게 DB 규칙이 막는다) */
+  function calendarPath(userId, token) {
+    return `${userId}/${token}.ics`;
+  }
+
+  /** 목록 조회 결과(이름 배열)에서 구독 파일 경로 찾기. 없으면 null. */
+  function findCalendarPath(userId, names) {
+    const name = (names || []).find((n) => typeof n === 'string' && /^[0-9a-f]{32,}\.ics$/.test(n));
+    return name ? `${userId}/${name}` : null;
+  }
+
+  /** 구글 캘린더에 넣을 공개 주소 */
+  function calendarUrl(baseUrl, path) {
+    return `${String(baseUrl).replace(/\/+$/, '')}/storage/v1/object/public/${CALENDAR_BUCKET}/${path}`;
+  }
+
   global.SyncCore = Object.freeze({
     KEYS,
     ORDER_ID,
@@ -254,5 +280,10 @@
     plan,
     markPushed,
     toRow,
+    CALENDAR_BUCKET,
+    calendarToken,
+    calendarPath,
+    findCalendarPath,
+    calendarUrl,
   });
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -248,9 +248,10 @@
   /**
    * 캘린더 파일 내용: 마감일이 있는 남은 할 일(반복은 RRULE)을 종일 일정으로.
    * options.alarm: 'HH:MM'이면 마감일 그 시각에 알림, null이면 알림 없음.
+   * options.notes: false면 메모를 넣지 않는다(구독 주소처럼 주소만 알면 볼 수 있는 곳에 올릴 때).
    * UID가 할 일 id로 고정이라 다시 가져오면(캘린더에 따라) 같은 일정이 갱신된다.
    */
-  function buildIcs({ todos, now = Date.now(), alarm = '09:00' }) {
+  function buildIcs({ todos, now = Date.now(), alarm = '09:00', notes = true }) {
     const lines = [
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
@@ -264,7 +265,7 @@
     let count = 0;
     for (const t of todos) {
       if (t.completed || !t.dueDate) continue;
-      const desc = [t.tags && t.tags.length ? t.tags.map((x) => '#' + x).join(' ') : '', t.notes || ''].filter(Boolean).join('\n');
+      const desc = [t.tags && t.tags.length ? t.tags.map((x) => '#' + x).join(' ') : '', notes ? t.notes || '' : ''].filter(Boolean).join('\n');
       lines.push(
         'BEGIN:VEVENT',
         `UID:todo-${t.id}@todo-app`,
@@ -287,6 +288,14 @@
     return { text: lines.map(fold).join('\r\n') + '\r\n', count };
   }
 
+  /** 캘린더 내용이 바뀌었는지 비교할 값: 만든 시각(DTSTAMP) 줄은 빼고 본다. */
+  function icsFingerprint(text) {
+    return String(text)
+      .split('\r\n')
+      .filter((line) => !line.startsWith('DTSTAMP:'))
+      .join('\n');
+  }
+
   global.WorkCore = Object.freeze({
     shortDate,
     buildBriefing,
@@ -297,5 +306,6 @@
     buildWeeklyReport,
     reportToText,
     buildIcs,
+    icsFingerprint,
   });
 })(globalThis);

@@ -213,6 +213,17 @@
 
   const BK = window.BackupCore;
 
+  test('캘린더 구독 파일: 토큰 · 경로 · 공개 주소 · 기존 파일 찾기', () => {
+    const token = S.calendarToken(new Uint8Array([0, 15, 255, 16]));
+    assertEqual(token, '000fff10');
+    assertEqual(S.calendarPath('u-1', 'ab'), 'u-1/ab.ics');
+    assertEqual(S.calendarUrl('https://x.supabase.co/', 'u-1/ab.ics'), 'https://x.supabase.co/storage/v1/object/public/calendar/u-1/ab.ics');
+    const t32 = 'a'.repeat(32);
+    assertEqual(S.findCalendarPath('u', ['메모.txt', '.emptyFolderPlaceholder', t32 + '.ics']), 'u/' + t32 + '.ics');
+    assertEqual(S.findCalendarPath('u', ['short.ics']), null, '짧은 이름은 무시');
+    assertEqual(S.findCalendarPath('u', []), null);
+  });
+
   test('BackupCore: 백업 → 불러오기 왕복', () => {
     const r = raws({
       todos: [todo('a', 'A')],

@@ -445,6 +445,30 @@
         <button class="btn-secondary" id="sync-now" type="button">지금 동기화</button>
         <button class="btn-primary" type="button" data-sync-close>닫기</button>
       </div>
+      <section class="sync-backup sync-feed" aria-labelledby="feed-title">
+        <h3 class="sync-backup-title" id="feed-title">구글 캘린더 구독</h3>
+        <p class="mt-dialog-message" id="feed-intro">마감일이 있는 할 일을 구글 캘린더에서 볼 수 있는 주소를 만들어요.
+          할 일을 고치면 주소의 내용도 자동으로 바뀌어요.</p>
+        <div id="feed-on" hidden>
+          <input class="feed-url" id="feed-url" type="text" readonly aria-label="구글 캘린더 구독 주소">
+          <div class="sync-backup-actions">
+            <button class="btn-small" id="feed-copy" type="button">주소 복사</button>
+            <button class="text-btn" id="feed-renew" type="button">주소 바꾸기</button>
+            <button class="text-btn" id="feed-off" type="button">구독 끄기</button>
+          </div>
+          <ol class="feed-steps">
+            <li>PC에서 구글 캘린더(calendar.google.com)를 열어요.</li>
+            <li>왼쪽 <strong>다른 캘린더</strong> 옆 <strong>+</strong> → <strong>URL로 추가</strong>를 눌러요.</li>
+            <li>복사한 주소를 붙여넣고 <strong>캘린더 추가</strong>. 휴대폰 구글 캘린더 앱에도 ‘할 일’ 캘린더가 나타나요.</li>
+          </ol>
+          <p class="feed-note">구글이 몇 시간마다 새로 읽어 가서, 앱에서 고친 내용은 늦으면 하루쯤 뒤에 캘린더에 반영돼요.
+            주소를 아는 사람은 할 일 제목·마감일을 볼 수 있으니 다른 사람에게 보내지 마세요(메모는 넣지 않아요).</p>
+        </div>
+        <div class="sync-backup-actions">
+          <button class="btn-small" id="feed-create" type="button" hidden>구독 주소 만들기</button>
+        </div>
+        <p class="sync-backup-status" id="feed-status" role="status"></p>
+      </section>
     </div>
     <section class="sync-backup" aria-labelledby="backup-title">
       <h3 class="sync-backup-title" id="backup-title">전체 백업·옮기기</h3>

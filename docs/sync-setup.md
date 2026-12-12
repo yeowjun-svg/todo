@@ -1,6 +1,6 @@
 # PC·휴대폰 동기화 설정 (Supabase)
 
-할 일·회의록·일기를 여러 기기에서 함께 쓰려면 한 번만 아래 설정을 하면 된다.
+할 일·일기를 여러 기기에서 함께 쓰려면 한 번만 아래 설정을 하면 된다.
 Supabase 무료 플랜으로 충분하다. 메뉴 이름은 Supabase 화면이 바뀌면 조금 다를 수 있다.
 
 ## 1. 프로젝트 만들기
@@ -13,7 +13,7 @@ Supabase 무료 플랜으로 충분하다. 메뉴 이름은 Supabase 화면이 �
 왼쪽 메뉴 **SQL Editor** → 새 쿼리에 아래를 그대로 붙여 넣고 **Run**.
 
 ```sql
--- 항목 하나(할 일 1개, 회의록 1개, 일기 하루치 …)가 한 줄이다.
+-- 항목 하나(할 일 1개, 일기 하루치 …)가 한 줄이다.
 create sequence if not exists public.items_rev_seq;
 
 create table if not exists public.items (
@@ -84,11 +84,44 @@ grant usage on sequence public.items_rev_seq to authenticated;
 
 휴대폰 브라우저에서 주소를 열고 **홈 화면에 추가**하면 앱처럼 쓸 수 있다.
 
+## 6. 구글 캘린더 구독 (선택)
+
+마감일이 있는 할 일을 구글 캘린더에서 보려면 한 번만 실행한다. **SQL Editor** → 새 쿼리에 붙여 넣고 **Run**.
+
+```sql
+-- 캘린더 파일(.ics)을 두는 공개 저장 공간. 파일 이름이 추측할 수 없는 무작위 값이라 주소를 아는 사람만 볼 수 있다.
+insert into storage.buckets (id, name, public)
+values ('calendar', 'calendar', true)
+on conflict (id) do update set public = true;
+
+-- 로그인한 본인 폴더(<내 사용자 id>/)에만 파일을 만들고 고치고 지울 수 있다.
+drop policy if exists "calendar read own" on storage.objects;
+drop policy if exists "calendar insert own" on storage.objects;
+drop policy if exists "calendar update own" on storage.objects;
+drop policy if exists "calendar delete own" on storage.objects;
+create policy "calendar read own" on storage.objects for select to authenticated
+  using (bucket_id = 'calendar' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "calendar insert own" on storage.objects for insert to authenticated
+  with check (bucket_id = 'calendar' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "calendar update own" on storage.objects for update to authenticated
+  using (bucket_id = 'calendar' and (storage.foldername(name))[1] = auth.uid()::text)
+  with check (bucket_id = 'calendar' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "calendar delete own" on storage.objects for delete to authenticated
+  using (bucket_id = 'calendar' and (storage.foldername(name))[1] = auth.uid()::text);
+```
+
+그다음 앱의 동기화 창(오른쪽 위 버튼) → **구글 캘린더 구독** → [구독 주소 만들기] → [주소 복사].
+PC 구글 캘린더 → 왼쪽 **다른 캘린더** 옆 **+** → **URL로 추가** → 주소 붙여넣기 → **캘린더 추가**.
+
+- 할 일을 고치면 앱이 캘린더 파일을 다시 올린다(동기화할 때, 바뀐 경우에만). 메모는 넣지 않는다.
+- 구글은 구독 캘린더를 몇 시간~하루 간격으로 새로 읽으므로 반영이 늦을 수 있다.
+- 주소가 새어 나갔다면 [주소 바꾸기]. 예전 주소는 바로 동작하지 않게 된다.
+
 ## 동작 방식
 
 - 로그인하면 이 기기의 데이터와 서버 데이터를 항목별로 합친다(처음 로그인할 때 서로 없는 것은 모두 남는다).
 - 고친 내용은 몇 초 안에 올라가고, 다른 기기는 앱을 열 때·다시 볼 때·30초마다 받아 온다.
 - 인터넷이 끊겨도 그대로 쓸 수 있고, 연결되면 맞춘다.
 - 같은 항목을 두 기기에서 맞추기 전에 각각 고쳤다면, 나중에 맞춘 기기 쪽이 남는다.
-  일기는 하루치, 할 일·회의록은 한 건이 한 항목이다.
+  일기는 하루치, 할 일은 한 건이 한 항목이다.
 - 로그아웃해도 이 기기의 데이터는 지워지지 않는다.

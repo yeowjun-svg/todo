@@ -48,6 +48,14 @@
     backupCancel: byId('backup-cancel'),
     backupApply: byId('backup-apply'),
     backupStatus: byId('backup-status'),
+    feedIntro: byId('feed-intro'),
+    feedOn: byId('feed-on'),
+    feedUrl: byId('feed-url'),
+    feedCreate: byId('feed-create'),
+    feedCopy: byId('feed-copy'),
+    feedRenew: byId('feed-renew'),
+    feedOff: byId('feed-off'),
+    feedStatus: byId('feed-status'),
   };
   if (!els.button || !S) return;
 
@@ -105,7 +113,7 @@
       headers: { apikey: ANON_KEY, 'Content-Type': 'application/json', ...headers },
     };
     if (auth && session) init.headers.Authorization = 'Bearer ' + session.access_token;
-    if (body !== undefined) init.body = JSON.stringify(body);
+    if (body !== undefined) init.body = typeof body === 'string' ? body : JSON.stringify(body); // 글(캘린더 파일)은 그대로
     let response;
     try {
       response = await fetch(BASE_URL + path, init);
@@ -291,6 +299,7 @@
       state.lastSync = Date.now();
       saveState();
       setStatus('ok');
+      refreshFeed(); // 기다리지 않는다(캘린더 파일은 따로 올린다)
     } catch (error) {
       if (!session) {
         // dropSession이 이미 상태를 바꿨다
@@ -348,6 +357,7 @@
     writeJson(STATE_KEY, null);
     state = null;
     cursor = 0;
+    feed = undefined;
     if (current) {
       fetch(BASE_URL + '/auth/v1/logout', {
         method: 'POST',
@@ -412,6 +422,8 @@
   els.button.addEventListener('click', () => {
     els.error.textContent = status === 'signed-out' ? message : '';
     render();
+    renderFeed();
+    if (session && feed === undefined) refreshFeed();
     if (typeof els.dialog.showModal === 'function') els.dialog.showModal();
     else els.dialog.setAttribute('open', '');
     if (!els.form.hidden) (els.email.value ? els.password : els.email).focus();
@@ -542,6 +554,166 @@
   els.dialog.addEventListener('close', () => {
     hideConfirm();
     backupStatus('');
+  });
+
+  // ---------------------------------------------------------------- 구글 캘린더 구독
+  //
+  // 마감일이 있는 할 일을 캘린더 파일(.ics)로 만들어 Supabase Storage의 공개 버킷에 올린다.
+  // 구글 캘린더는 그 공개 주소를 'URL로 추가'로 구독해 몇 시간마다 새로 읽어 간다.
+  // 파일 이름은 추측할 수 없는 무작위 값이고, 쓰기는 DB 규칙으로 본인 폴더에만 허용된다(docs/sync-setup.md 6단계).
+  // 기기마다 따로 만들지 않도록, 처음 맞출 때 서버의 본인 폴더를 보고 이미 있는 파일을 같이 쓴다.
+
+  const FEED_KEY = 'todo-app/calendar-feed/v1'; // {path, fingerprint} — 마지막으로 올린 내용(이 기기)
+  const BUCKET = S.CALENDAR_BUCKET;
+  let feed; // undefined: 아직 모름 · null: 구독 꺼짐 · { path }
+  let feedBusy = false;
+
+  function feedStatus(text, isError = false) {
+    els.feedStatus.textContent = text;
+    els.feedStatus.classList.toggle('is-error', isError);
+  }
+
+  function feedErrorText(error) {
+    if (error.kind === 'offline') return '인터넷에 연결되지 않았어요.';
+    if (/bucket not found/i.test(error.message) || error.status === 404) {
+      return '서버에 캘린더 저장 공간이 아직 없어요. docs/sync-setup.md의 6단계(SQL)를 한 번 실행해 주세요.';
+    }
+    if (/row-level security|unauthorized|policy/i.test(error.message) || error.status === 403) {
+      return '서버의 캘린더 저장 규칙이 아직 없어요. docs/sync-setup.md의 6단계(SQL)를 한 번 실행해 주세요.';
+    }
+    return '캘린더 파일을 올리지 못했어요: ' + error.message;
+  }
+
+  function renderFeed() {
+    const on = Boolean(feed);
+    els.feedOn.hidden = !on;
+    els.feedCreate.hidden = on || feed === undefined;
+    els.feedIntro.hidden = on;
+    if (on) els.feedUrl.value = S.calendarUrl(BASE_URL, feed.path);
+    for (const button of [els.feedCreate, els.feedRenew, els.feedOff]) button.disabled = feedBusy;
+  }
+
+  /** 지금 할 일로 만든 캘린더 파일(메모는 넣지 않는다) */
+  function feedText() {
+    let todos = [];
+    try {
+      todos = window.TodoCore.sanitizeTodos(JSON.parse(storage.getItem(S.KEYS.todos) || '[]'));
+    } catch {
+      todos = [];
+    }
+    return window.WorkCore.buildIcs({ todos, notes: false, alarm: '09:00' }).text;
+  }
+
+  async function findFeed() {
+    const userId = session.user.id;
+    const rows = await authed(`/storage/v1/object/list/${BUCKET}`, {
+      method: 'POST',
+      body: { prefix: userId + '/', limit: 100, offset: 0 },
+    });
+    const path = S.findCalendarPath(userId, Array.isArray(rows) ? rows.map((r) => r && r.name) : []);
+    return path ? { path } : null;
+  }
+
+  async function uploadFeed(path, force = false) {
+    const text = feedText();
+    const fingerprint = window.WorkCore.icsFingerprint(text);
+    const saved = readJson(FEED_KEY);
+    if (!force && saved && saved.path === path && saved.fingerprint === fingerprint) return false;
+    await authed(`/storage/v1/object/${BUCKET}/${path}`, {
+      method: 'POST',
+      body: text,
+      headers: { 'Content-Type': 'text/calendar; charset=utf-8', 'x-upsert': 'true', 'cache-control': 'max-age=300' },
+    });
+    writeJson(FEED_KEY, { path, fingerprint });
+    return true;
+  }
+
+  async function removeFeed(path) {
+    await authed(`/storage/v1/object/${BUCKET}`, { method: 'DELETE', body: { prefixes: [path] } });
+  }
+
+  /** 동기화가 끝날 때마다: 구독 파일이 있으면 내용이 바뀐 경우에만 다시 올린다. */
+  async function refreshFeed() {
+    if (!session || feedBusy || !window.WorkCore || !window.TodoCore) return;
+    feedBusy = true;
+    try {
+      if (feed === undefined) feed = await findFeed();
+      if (feed) await uploadFeed(feed.path);
+    } catch (error) {
+      // 저장 공간을 아직 만들지 않았으면 조용히 '꺼짐'으로 둔다(창을 열면 안내)
+      if (feed === undefined && error.kind !== 'offline') feed = null;
+      if (feed) feedStatus(feedErrorText(error), true);
+    } finally {
+      feedBusy = false;
+      renderFeed();
+    }
+  }
+
+  async function runFeedAction(work) {
+    if (feedBusy || !session) return;
+    feedBusy = true;
+    renderFeed();
+    try {
+      await work();
+    } catch (error) {
+      feedStatus(feedErrorText(error), true);
+    } finally {
+      feedBusy = false;
+      renderFeed();
+    }
+  }
+
+  function newFeedPath() {
+    return S.calendarPath(session.user.id, S.calendarToken(crypto.getRandomValues(new Uint8Array(16))));
+  }
+
+  els.feedCreate.addEventListener('click', () =>
+    runFeedAction(async () => {
+      feedStatus('만드는 중이에요…');
+      if (feed === undefined) feed = await findFeed();
+      const path = feed ? feed.path : newFeedPath();
+      await uploadFeed(path, true);
+      feed = { path };
+      feedStatus('구독 주소를 만들었어요. [주소 복사]를 눌러 구글 캘린더에 추가하세요.');
+    })
+  );
+
+  els.feedCopy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(els.feedUrl.value);
+      feedStatus('주소를 복사했어요.');
+    } catch {
+      els.feedUrl.select();
+      feedStatus('주소를 선택해 두었어요. 복사(Ctrl+C)해 주세요.');
+    }
+  });
+
+  els.feedUrl.addEventListener('focus', () => els.feedUrl.select());
+
+  els.feedRenew.addEventListener('click', () => {
+    if (!window.confirm('주소를 바꾸면 지금 주소는 더 이상 동작하지 않아요. 구글 캘린더에서 예전 구독을 지우고 새 주소로 다시 추가해야 해요. 바꿀까요?')) return;
+    runFeedAction(async () => {
+      const old = feed && feed.path;
+      const path = newFeedPath();
+      await uploadFeed(path, true);
+      feed = { path };
+      if (old && old !== path) await removeFeed(old);
+      feedStatus('새 주소를 만들었어요. 구글 캘린더에서 예전 구독을 지우고 새 주소를 추가하세요.');
+    });
+  });
+
+  els.feedOff.addEventListener('click', () => {
+    if (!window.confirm('구독 주소를 지울까요? 구글 캘린더의 구독 캘린더는 더 이상 새로 고쳐지지 않아요(구글 캘린더에서 직접 지워 주세요).')) return;
+    runFeedAction(async () => {
+      if (feed) await removeFeed(feed.path);
+      feed = null;
+      writeJson(FEED_KEY, null);
+      feedStatus('구독 주소를 지웠어요.');
+    });
+  });
+
+  els.dialog.addEventListener('close', () => {
+    if (!els.feedStatus.classList.contains('is-error')) feedStatus('');
   });
 
   // ---------------------------------------------------------------- 시작
