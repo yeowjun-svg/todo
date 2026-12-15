@@ -914,7 +914,7 @@
     }
     if (focusMemo && selectedId) {
       els.memoText.focus();
-      // 한 줄로 쌓이는 좁은 화면에서는 메모 패널이 보이도록 스크롤
+      // 메모 창이 뜨면 입력창으로 이동
       const rect = els.memoPanel.getBoundingClientRect();
       if (rect.top < 0 || rect.bottom > window.innerHeight) {
         els.memoPanel.scrollIntoView({ block: 'nearest', behavior: reducedMotion.matches ? 'auto' : 'smooth' });
@@ -1850,6 +1850,14 @@
     selectedId = null;
     render();
     itemEls.get(id)?.querySelector('.memo-btn')?.focus();
+  });
+
+  // 메모 창: 바깥(어두운 배경)을 누르거나 Esc를 누르면 닫는다
+  els.memoPanel.addEventListener('click', (event) => {
+    if (event.target === els.memoPanel) els.memoClose.click();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && selectedId && els.memoPanel.contains(document.activeElement)) els.memoClose.click();
   });
 
   // ---- 달력

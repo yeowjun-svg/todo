@@ -1875,14 +1875,13 @@ body[data-view="archive"] .hint {
   border-top: 0;
 }
 
-/* ================================================================== 3단 레이아웃: 메모 | 할 일 | 달력 */
+/* ================================================================== 2단 레이아웃: 할 일 | 달력 (메모는 할 일을 눌렀을 때 뜨는 창) */
 
 .layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas:
     "main"
-    "memo"
     "cal";
   max-width: 640px;
   margin: 0 auto;
@@ -1894,10 +1893,6 @@ body[data-view="archive"] .hint {
   max-width: none;
   margin: 0;
   padding-bottom: 24px;
-}
-
-.memo-panel {
-  grid-area: memo;
 }
 
 .calendar-panel {
@@ -1919,55 +1914,51 @@ body[data-view="archive"] .hint {
   }
 }
 
-/* 태블릿·작은 노트북: 할 일 | 달력, 메모는 할 일 아래 */
+/* 메모 창: 할 일을 고르면 화면 가운데에 뜬다 */
+.memo-panel {
+  display: none;
+}
+
+.memo-panel.has-selection {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  width: min(480px, calc(100vw - 32px));
+  height: fit-content;
+  max-height: calc(100vh - 48px);
+  margin: auto;
+  overflow: auto;
+}
+
+.memo-panel.has-selection::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: rgba(0, 0, 0, 0.4);
+}
+
+/* 태블릿·노트북·넓은 화면: 할 일 | 달력(크게) */
 @media (min-width: 960px) {
   .layout {
-    grid-template-columns: minmax(0, 1fr) 360px;
-    grid-template-areas:
-      "main cal"
-      "memo cal";
-    gap: 0 24px;
-    max-width: 1080px;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    grid-template-areas: "main cal";
+    gap: 0 28px;
+    max-width: 1400px;
     padding: 0 24px;
   }
 
   .layout > .page {
     padding-left: 0;
     padding-right: 0;
-    padding-bottom: 32px;
+    padding-bottom: 120px;
   }
 
   .panel {
     margin: 0;
   }
 
-  .memo-panel {
-    margin-bottom: 48px;
-  }
-
-  .calendar-panel {
-    align-self: start;
-    position: sticky;
-    top: 24px;
-    margin-top: 56px;
-  }
-}
-
-/* 넓은 화면: 메모 | 할 일 | 달력 */
-@media (min-width: 1280px) {
-  .layout {
-    grid-template-columns: 300px minmax(0, 600px) 360px;
-    grid-template-areas: "memo main cal";
-    gap: 0 28px;
-    max-width: 1400px;
-    justify-content: center;
-  }
-
-  .layout > .page {
-    padding-bottom: 120px;
-  }
-
-  .memo-panel,
   .calendar-panel {
     align-self: start;
     position: sticky;
@@ -4134,4 +4125,25 @@ body[data-view="report"] .layout > .page {
 .brief-line[data-tone="overdue"] .brief-act {
   border-color: color-mix(in srgb, var(--danger) 35%, transparent);
   color: var(--danger);
+}
+
+/* 넓은 화면: 달력을 크게 */
+@media (min-width: 960px) {
+  .calendar-panel .cal-day {
+    min-height: 92px;
+  }
+
+  .calendar-panel .cal-num {
+    width: 28px;
+    height: 28px;
+    font-size: 15px;
+  }
+
+  .calendar-panel .cal-chip {
+    font-size: 12px;
+  }
+
+  .calendar-panel .cal-weekdays {
+    font-size: 13px;
+  }
 }
