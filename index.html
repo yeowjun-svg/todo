@@ -6,13 +6,15 @@
   <meta name="color-scheme" content="light dark">
   <meta name="description" content="간단하고 빠른 할 일 관리 앱">
   <title>할 일</title>
+  <!-- 앱 버전: scripts/bump-version.sh로만 바꾼다(아래 ?v= 값·화면 표시와 함께 바뀜) -->
+  <meta name="app-version" content="2026.12.17.1039">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230062ff'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <!-- 글꼴: Inter(본문)·Mona Sans(제목) + 한글용 Pretendard. 오프라인이면 시스템 글꼴로 대체된다. -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Mona+Sans:wght@500;600;700&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/style.css?v=2026.12.17.1039">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -68,6 +70,11 @@
         <a class="view-tab" data-view="report" href="#/report">주간보고</a>
       </nav>
     </header>
+
+    <p class="notice notice-update" id="update-notice" role="status" hidden>
+      <span>새 버전이 나왔어요.</span>
+      <button class="text-btn" id="update-reload" type="button">새로 고침</button>
+    </p>
 
     <!-- 오늘 브리핑: 기한 지남 · 오늘 마감 · 일기의 남은 계획 · 하루 마무리 · 도구(work.js가 채운다) -->
     <section class="card briefing" id="briefing" aria-labelledby="briefing-title">
@@ -369,6 +376,7 @@
 
     <p class="hint hint-pointer">더블클릭으로 수정 · 좌우로 끌어서 완료/미루기·삭제 · 위아래로 끌어서 순서 변경 (<kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd>)</p>
     <p class="hint hint-touch">오른쪽으로 밀면 완료 · 왼쪽으로 밀면 미루기·삭제 · 길게 눌러 끌면 순서 변경</p>
+    <p class="app-version">버전 <span id="app-version">2026.12.17.1039</span></p>
   </div>
 
   <!-- 오른쪽: 월 달력(마감일 기준) -->
@@ -591,17 +599,18 @@
     </li>
   </template>
 
-  <script src="js/todo-core.js"></script>
-  <script src="js/docx-template.js"></script>
-  <script src="js/docx-export.js"></script>
-  <script src="js/journal-core.js"></script>
-  <script src="js/work-core.js"></script>
-  <script src="js/app.js"></script>
-  <script src="js/journal.js"></script>
-  <script src="js/work.js"></script>
-  <script src="js/sync-config.js"></script>
-  <script src="js/sync-core.js"></script>
-  <script src="js/backup-core.js"></script>
-  <script src="js/sync.js"></script>
+  <script src="js/version.js?v=2026.12.17.1039"></script>
+  <script src="js/todo-core.js?v=2026.12.17.1039"></script>
+  <script src="js/docx-template.js?v=2026.12.17.1039"></script>
+  <script src="js/docx-export.js?v=2026.12.17.1039"></script>
+  <script src="js/journal-core.js?v=2026.12.17.1039"></script>
+  <script src="js/work-core.js?v=2026.12.17.1039"></script>
+  <script src="js/app.js?v=2026.12.17.1039"></script>
+  <script src="js/journal.js?v=2026.12.17.1039"></script>
+  <script src="js/work.js?v=2026.12.17.1039"></script>
+  <script src="js/sync-config.js?v=2026.12.17.1039"></script>
+  <script src="js/sync-core.js?v=2026.12.17.1039"></script>
+  <script src="js/backup-core.js?v=2026.12.17.1039"></script>
+  <script src="js/sync.js?v=2026.12.17.1039"></script>
 </body>
 </html>
