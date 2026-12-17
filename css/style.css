@@ -4147,3 +4147,31 @@ body[data-view="report"] .layout > .page {
     font-size: 13px;
   }
 }
+
+/* ------------------------------------------------------------------ 앱 버전 표시·새 버전 안내 */
+
+.notice-update {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.notice-update[hidden] {
+  display: none;
+}
+
+.notice-update .text-btn {
+  flex: none;
+  font-weight: 600;
+}
+
+.app-version {
+  margin: 8px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
