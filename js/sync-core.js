@@ -234,6 +234,57 @@
     return next;
   }
 
+  // ---------------------------------------------------------------- 한꺼번에 지우기 막기
+
+  /** 지운 것을 확인받는 기준: 한 번에 이만큼 이상 지우거나, 남은 항목을 모두 지울 때 */
+  const MASS_DELETE_MIN = 5;
+  const CONTENT_KINDS = Object.freeze(['todo', 'meeting', 'journal']);
+
+  /**
+   * 올릴 변경 중 '한꺼번에 지우기'로 볼 만한 삭제를 센다.
+   * 브라우저 데이터 삭제처럼 저장소가 비어 버린 경우, 이를 사용자가 지운 것으로 알고 서버·다른 기기까지
+   * 지우지 않도록 올리기 전에 확인받는 데 쓴다.
+   * @param base 지난번 맞춘 해시 {key: hash}
+   * @param push plan()의 push — Array<{key, data}>
+   * @returns {{risky: boolean, keys: string[], counts: {todo, meeting, journal}, total: number}}
+   *   keys: 지우려는 내용 항목 키, total: 지난번 맞춘 내용 항목 수
+   */
+  function massDeletion(base, push) {
+    const counts = { todo: 0, meeting: 0, journal: 0 };
+    const keys = [];
+    for (const { key, data } of push) {
+      const { kind } = splitKey(key);
+      if (data !== null || !CONTENT_KINDS.includes(kind)) continue;
+      counts[kind] += 1;
+      keys.push(key);
+    }
+    const total = Object.keys(base || {}).filter((key) => CONTENT_KINDS.includes(splitKey(key).kind)).length;
+    const n = keys.length;
+    const risky = n >= MASS_DELETE_MIN || (n >= 2 && n === total);
+    return { risky, keys, counts, total };
+  }
+
+  /** 확인창에 쓸 문장: '할 일 13건 · 회의록 2건' */
+  function deletionText(counts) {
+    const parts = [];
+    if (counts.todo) parts.push(`할 일 ${counts.todo}건`);
+    if (counts.meeting) parts.push(`회의록 ${counts.meeting}건`);
+    if (counts.journal) parts.push(`일기 ${counts.journal}일치`);
+    return parts.join(' · ');
+  }
+
+  /**
+   * 삭제를 올리지 않고 서버 내용으로 되돌릴 때: 그 항목들을 base에서 빼 두면
+   * 다음 동기화에서 '이 기기에 없고 서버에 있는 항목'이 되어 내려받는다.
+   * 할 일을 되돌릴 때는 할 일 순서(meta:todo-order)도 함께 빼서 서버의 순서를 그대로 받는다.
+   */
+  function forgetKeys(base, keys) {
+    const next = { ...base };
+    for (const key of keys) delete next[key];
+    if (keys.some((key) => splitKey(key).kind === 'todo')) delete next[ORDER_ID];
+    return next;
+  }
+
   /** 서버에 보낼 행 모양. */
   function toRow(userId, { key, data }) {
     const { kind, id } = splitKey(key);
@@ -279,6 +330,10 @@
     applyChanges,
     plan,
     markPushed,
+    MASS_DELETE_MIN,
+    massDeletion,
+    deletionText,
+    forgetKeys,
     toRow,
     CALENDAR_BUCKET,
     calendarToken,
