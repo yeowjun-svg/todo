@@ -6,6 +6,7 @@
  *   #/journal/YYYY-MM-DD   그 날의 일기
  *   #/journal/template     새 일기의 양식 고치기
  *   #/notes                노트 목록(노트북 · 태그 · 검색)
+ *   (일기와 노트는 '기록' 탭 하나에서 [일기 | 노트]로 오가고, 위쪽 검색은 둘을 함께 찾는다)
  *   #/notes/<id>           노트 하나 — 일기와 같은 블록 편집기를 쓰고, 노트는 NotesCore 저장소에 둔다
  *                          (노트의 할 일 블록은 체크만 되고 할 일 목록과 연결하지 않는다)
  *
@@ -69,6 +70,17 @@
     importBtn: byId('jr-import'),
     importFile: byId('jr-import-file'),
     pageBar: document.querySelector('#jr-page .jr-page-bar'),
+    recordsTab: document.querySelector('.view-tab[data-view="records"]'),
+    recSwitch: Array.from(document.querySelectorAll('.rec-switch-btn')),
+    entryMeta: byId('jr-entry-meta'),
+    entryTags: byId('jr-tags'),
+    tagList: byId('jr-tag-list'),
+    tagEmpty: byId('jr-tag-empty'),
+    linkedNotes: byId('jr-linked-notes'),
+    linkedList: byId('jr-linked-list'),
+    toNote: byId('jr-to-note'),
+    ntJournalDate: byId('nt-journal-date'),
+    ntJournalLink: byId('nt-journal-link'),
     pageTools: byId('jr-page-tools'),
     selectAll: byId('jr-select-all'),
     selectHint: byId('jr-select-hint'),
@@ -572,8 +584,19 @@
     els.ntHead.hidden = !isNote(date);
     els.ntHome.hidden = date !== NOTES_HOME;
     els.pageTools.hidden = !blocks;
+    // 기록 탭: [일기 | 노트] 표시, 탭은 마지막으로 본 쪽으로
+    for (const link of els.recSwitch) {
+      if ((link.dataset.mode === 'notes') === notesMode) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    }
+    if (els.recordsTab && date !== null) els.recordsTab.href = notesMode ? '#/notes' : '#/journal';
+    const entry = isDate(date) ? store.entries[date] : null;
+    els.entryMeta.hidden = !(entry && blocks);
+    if (entry && document.activeElement !== els.entryTags) els.entryTags.value = (entry.tags || []).join(', ');
+    els.toNote.hidden = !(isDate(date) && blocks);
+    renderLinkedNotes();
     if (notesMode) {
-      els.page.hidden = false;
+      els.page.hidden = Boolean(results);
       els.start.hidden = true;
       els.blocks.hidden = !blocks;
       els.foot.hidden = !blocks;
@@ -801,6 +824,9 @@
     );
     els.collect.value = names.includes(selected) ? selected : '';
     els.templateLink.toggleAttribute('aria-current', date === TEMPLATE);
+    const chips = tagChips(results && results.kind === 'tag' ? results.tag : '');
+    els.tagList.replaceChildren(...chips.chips);
+    els.tagEmpty.hidden = chips.count > 0;
   }
 
 
@@ -834,6 +860,12 @@
     if (document.activeElement !== els.ntTitle) els.ntTitle.value = note.title;
     fillNotebookSelect(els.ntNotebook, { none: '노트북 없음', value: note.notebookId });
     if (document.activeElement !== els.ntTags) els.ntTags.value = note.tags.join(', ');
+    if (document.activeElement !== els.ntJournalDate) els.ntJournalDate.value = note.journalDate || '';
+    els.ntJournalLink.hidden = !note.journalDate;
+    if (note.journalDate) {
+      els.ntJournalLink.href = '#/journal/' + note.journalDate;
+      els.ntJournalLink.textContent = `${Core.formatDateLong(note.journalDate)} 일기 열기 ↗`;
+    }
     els.ntPin.setAttribute('aria-pressed', String(note.pinned));
     els.ntPin.textContent = note.pinned ? '📌 고정됨' : '고정';
     const bits = [];
@@ -842,6 +874,46 @@
     if (note.updatedAt) bits.push('수정 ' + whenText(note.updatedAt));
     els.ntSub.textContent = bits.join(' · ');
     document.title = '노트 · ' + N.displayTitle(note);
+  }
+
+  /** 일기 아래 '이 일기와 연결된 노트' */
+  function renderLinkedNotes() {
+    const list = isDate(date) ? N.notesForDate(notes, date) : [];
+    els.linkedNotes.hidden = !list.length;
+    els.linkedList.replaceChildren(
+      ...list.map((note) => {
+        const li = document.createElement('li');
+        const a = document.createElement('a');
+        a.className = 'nt-item';
+        a.href = '#/notes/' + encodeURIComponent(note.id);
+        const title = document.createElement('span');
+        title.className = 'nt-item-title';
+        title.textContent = '📝 ' + N.displayTitle(note);
+        const meta = document.createElement('span');
+        meta.className = 'nt-item-meta';
+        meta.textContent = [N.notebookPath(notes, note.notebookId), '수정 ' + whenText(note.updatedAt)].filter(Boolean).join(' · ');
+        a.append(title, meta);
+        li.append(a);
+        return li;
+      })
+    );
+  }
+
+  /** 일기·노트 태그를 합친 칩들. active: 눌려 있는 태그 */
+  function tagChips(active = '') {
+    const tags = N.combineTags(N.allTags(notes), J.allTags(store));
+    return {
+      count: tags.length,
+      chips: tags.map(({ tag, count }) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'nt-tag';
+        button.dataset.tag = tag;
+        button.setAttribute('aria-pressed', String(Boolean(active) && tag.toLowerCase() === active.toLowerCase()));
+        button.textContent = `#${tag} ${count}`;
+        return button;
+      }),
+    };
   }
 
   function filterLabel(filter) {
@@ -894,20 +966,11 @@
       ? `‘${N.notebookPath(notes, noteFilter)}’ 노트북에 만들어요${noteTag ? ` · #${noteTag}` : ''}`
       : `노트북 없이 만들어요${noteTag ? ` · #${noteTag}` : ''}`;
 
-    const tags = N.allTags(notes);
-    if (noteTag && !tags.some((t) => t.tag.toLowerCase() === noteTag.toLowerCase())) noteTag = '';
-    els.ntTagList.replaceChildren(
-      ...tags.map(({ tag, count }) => {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'nt-tag';
-        button.dataset.tag = tag;
-        button.setAttribute('aria-pressed', String(tag.toLowerCase() === noteTag.toLowerCase()));
-        button.textContent = `#${tag} ${count}`;
-        return button;
-      })
-    );
-    els.ntTagEmpty.hidden = tags.length > 0;
+    const noteTags = N.allTags(notes);
+    if (noteTag && !noteTags.some((t) => t.tag.toLowerCase() === noteTag.toLowerCase())) noteTag = '';
+    const chips = tagChips(noteTag);
+    els.ntTagList.replaceChildren(...chips.chips);
+    els.ntTagEmpty.hidden = chips.count > 0;
 
     const query = els.ntSearch.value.trim();
     const list = N.listNotes(notes, { filter: noteFilter, tag: noteTag, query });
@@ -1094,7 +1157,9 @@
     els.results.hidden = true;
     els.page.hidden = false;
     if (els.collect.value) els.collect.value = '';
-    if (focusPage) els.dateTitle.focus({ preventScroll: true });
+    if (focusPage) (isNote(date) ? els.ntTitle : els.dateTitle).focus({ preventScroll: true });
+    renderPage();
+    renderSide();
   }
 
   function highlighted(text, terms) {
@@ -1111,65 +1176,126 @@
     return frag;
   }
 
+  /** 결과 목록의 한 줄(블록) */
+  function resultLine(target, block, terms) {
+    const item = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'jr-result-line';
+    button.dataset.target = target;
+    button.dataset.id = block.id;
+    button.dataset.type = block.type;
+    button.classList.toggle('checked', block.type === 'todo' && block.checked);
+    const marker = document.createElement('span');
+    marker.className = 'jr-result-marker';
+    marker.setAttribute('aria-hidden', 'true');
+    marker.textContent = block.type === 'todo' && block.checked ? '☑' : RESULT_MARKERS[block.type] || '';
+    const text = document.createElement('span');
+    text.className = 'jr-result-text';
+    text.append(highlighted(block.text, terms));
+    button.append(marker, text);
+    if (block.type === 'todo' && block.dueDate) {
+      const due = document.createElement('span');
+      due.className = 'jr-result-due';
+      due.textContent = Core.describeDue(block.dueDate, today, block.checked).label;
+      button.append(due);
+    }
+    item.append(button);
+    return item;
+  }
+
+  /** 결과 묶음: 머리(날짜 또는 노트 제목) + 줄들 */
+  function resultGroup(target, href, headText, lines, terms) {
+    const li = document.createElement('li');
+    li.className = 'jr-result';
+    const head = document.createElement('a');
+    head.className = 'jr-result-date';
+    head.href = href;
+    head.dataset.target = target;
+    head.textContent = headText;
+    const list = document.createElement('ul');
+    list.className = 'jr-result-blocks';
+    for (const block of lines) list.append(resultLine(target, block, terms));
+    li.append(head, list);
+    return li;
+  }
+
+  function resultSection(text) {
+    const li = document.createElement('li');
+    li.className = 'jr-result-section';
+    li.textContent = text;
+    return li;
+  }
+
+  /** 앞쪽 내용 블록 몇 개(태그로 모아 볼 때 미리 보기) */
+  function previewBlocks(list, max = 3) {
+    return list.filter((b) => !J.isHeading(b.type) && b.type !== 'divider' && b.text.trim()).slice(0, max);
+  }
+
+  function noteHead(note) {
+    const path = N.notebookPath(notes, note.notebookId);
+    return `📝 ${N.displayTitle(note)}${path ? ' · ' + path : ''}`;
+  }
+
+  /**
+   * 결과 화면: 'search'(일기·노트 함께 찾기) · 'tag'(태그로 일기·노트 모아 보기) · 'collect'(일기 제목별 모아 보기)
+   */
   function renderResults() {
     if (!results) return;
-    const isSearch = results.kind === 'search';
-    const groups = isSearch ? J.search(store, results.terms) : J.collectSection(store, results.name);
-    els.resultsTitle.textContent = isSearch
-      ? `‘${results.query}’ 검색 결과 · ${groups.length}일`
-      : `‘${results.name}’ 모아 보기 · ${groups.length}일`;
-    els.resultsList.replaceChildren(
-      ...groups.map(({ date: d, blocks: found }) => {
-        const li = document.createElement('li');
-        li.className = 'jr-result';
-        const head = document.createElement('a');
-        head.className = 'jr-result-date';
-        head.href = '#/journal/' + d;
-        head.textContent = `${Core.formatDateLong(d)} · ${relativeLabel(d)}`;
-        const list = document.createElement('ul');
-        list.className = 'jr-result-blocks';
-        for (const block of found) {
-          const item = document.createElement('li');
-          const button = document.createElement('button');
-          button.type = 'button';
-          button.className = 'jr-result-line';
-          button.dataset.date = d;
-          button.dataset.id = block.id;
-          button.dataset.type = block.type;
-          button.classList.toggle('checked', block.type === 'todo' && block.checked);
-          const marker = document.createElement('span');
-          marker.className = 'jr-result-marker';
-          marker.setAttribute('aria-hidden', 'true');
-          marker.textContent = block.type === 'todo' && block.checked ? '☑' : RESULT_MARKERS[block.type] || '';
-          const text = document.createElement('span');
-          text.className = 'jr-result-text';
-          text.append(highlighted(block.text, isSearch ? results.terms : []));
-          button.append(marker, text);
-          if (block.type === 'todo' && block.dueDate) {
-            const due = document.createElement('span');
-            due.className = 'jr-result-due';
-            due.textContent = Core.describeDue(block.dueDate, today, block.checked).label;
-            button.append(due);
-          }
-          item.append(button);
-          list.append(item);
-        }
-        li.append(head, list);
-        return li;
-      })
-    );
-    els.resultsEmpty.hidden = groups.length > 0;
-    els.resultsEmpty.textContent = isSearch ? '일치하는 일기가 없어요.' : '이 제목 아래에 적은 내용이 없어요.';
+    const items = [];
+    let found = 0;
+    if (results.kind === 'collect') {
+      const groups = J.collectSection(store, results.name);
+      found = groups.length;
+      els.resultsTitle.textContent = `‘${results.name}’ 모아 보기 · ${groups.length}일`;
+      for (const { date: d, blocks: list } of groups) {
+        items.push(resultGroup(d, '#/journal/' + d, `${Core.formatDateLong(d)} · ${relativeLabel(d)}`, list, []));
+      }
+      els.resultsEmpty.textContent = '이 제목 아래에 적은 내용이 없어요.';
+    } else {
+      const isSearch = results.kind === 'search';
+      const terms = isSearch ? results.terms : [];
+      let noteGroups;
+      let dayGroups;
+      if (isSearch) {
+        noteGroups = N.searchNotes(notes, terms).map(({ note, blocks: list }) => ({ note, list }));
+        dayGroups = J.search(store, terms).map(({ date: d, blocks: list }) => ({ date: d, list }));
+      } else {
+        noteGroups = N.listNotes(notes, { tag: results.tag }).map((note) => ({ note, list: previewBlocks(note.blocks) }));
+        dayGroups = J.datesWithTag(store, results.tag).map((d) => ({ date: d, list: previewBlocks(store.entries[d].blocks) }));
+      }
+      found = noteGroups.length + dayGroups.length;
+      const label = isSearch ? `‘${results.query}’ 검색 결과` : `#${results.tag} 모아 보기`;
+      els.resultsTitle.textContent = `${label} · 노트 ${noteGroups.length}건 · 일기 ${dayGroups.length}일`;
+      const noteItems = noteGroups.length
+        ? [resultSection(`노트 ${noteGroups.length}건`),
+          ...noteGroups.map(({ note, list }) =>
+            resultGroup(NOTE_PREFIX + note.id, '#/notes/' + encodeURIComponent(note.id), noteHead(note), list, terms))]
+        : [];
+      const dayItems = dayGroups.length
+        ? [resultSection(`일기 ${dayGroups.length}일`),
+          ...dayGroups.map(({ date: d, list }) =>
+            resultGroup(d, '#/journal/' + d, `${Core.formatDateLong(d)} · ${relativeLabel(d)}`, list, terms))]
+        : [];
+      // 지금 보던 쪽(일기·노트)을 먼저
+      items.push(...(inNotes(date) ? [...noteItems, ...dayItems] : [...dayItems, ...noteItems]));
+      els.resultsEmpty.textContent = isSearch ? '일치하는 일기·노트가 없어요.' : '이 태그를 단 일기·노트가 없어요.';
+    }
+    els.resultsList.replaceChildren(...items);
+    els.resultsEmpty.hidden = found > 0;
     els.results.hidden = false;
     els.page.hidden = true;
   }
 
   function openFromResult(target, blockId) {
     closeResults(false);
-    if (target !== date) go(target);
+    if (target !== date) {
+      go(target);
+      onRoute();
+    }
     requestAnimationFrame(() => {
       if (!blockId) {
-        els.dateTitle.focus({ preventScroll: true });
+        (isNote(date) ? els.ntTitle : els.dateTitle).focus({ preventScroll: true });
         return;
       }
       focusBlock(blockId, 'end');
@@ -2082,8 +2208,10 @@
     searchTimer = setTimeout(() => {
       const query = els.search.value.trim();
       const terms = Core.parseQuery(query);
-      if (!terms.length) closeResults(false);
-      else showResults({ kind: 'search', query, terms });
+      // 검색어를 지우면 검색 결과만 닫는다(그 사이 연 태그 모아 보기 등은 그대로)
+      if (!terms.length) {
+        if (results && results.kind === 'search') closeResults(false);
+      } else showResults({ kind: 'search', query, terms });
     }, 150);
   });
   els.search.addEventListener('keydown', (event) => {
@@ -2104,10 +2232,10 @@
   els.resultsList.addEventListener('click', (event) => {
     const line = event.target.closest('.jr-result-line');
     const head = event.target.closest('.jr-result-date');
-    if (line) openFromResult(line.dataset.date, line.dataset.id);
+    if (line) openFromResult(line.dataset.target, line.dataset.id);
     else if (head) {
       event.preventDefault();
-      openFromResult(head.getAttribute('href').slice('#/journal/'.length), null);
+      openFromResult(head.dataset.target, null);
     }
   });
 
@@ -2190,6 +2318,12 @@
     const button = event.target.closest('.nt-tag');
     if (!button) return;
     noteTag = noteTag.toLowerCase() === button.dataset.tag.toLowerCase() ? '' : button.dataset.tag;
+    if (noteTag) {
+      els.search.value = '';
+      showResults({ kind: 'tag', tag: noteTag }); // 같은 태그의 일기도 함께
+    } else {
+      closeResults(false);
+    }
     renderNotesSide();
   });
 
@@ -2245,6 +2379,60 @@
     if (isNote(date)) renderNoteHead();
     setStatus('노트북을 삭제했어요');
   });
+
+
+  // ---- 기록: 태그 · 일기 ↔ 노트
+
+  els.tagList.addEventListener('click', (event) => {
+    const button = event.target.closest('.nt-tag');
+    if (!button) return;
+    els.search.value = '';
+    if (results && results.kind === 'tag' && results.tag.toLowerCase() === button.dataset.tag.toLowerCase()) closeResults(false);
+    else showResults({ kind: 'tag', tag: button.dataset.tag });
+    renderSide();
+  });
+
+  function commitEntryTags() {
+    if (!isDate(date) || !store.entries[date]) return;
+    const entry = store.entries[date];
+    const tags = Core.normalizeTags(els.entryTags.value);
+    if (JSON.stringify(tags) === JSON.stringify(entry.tags || [])) return;
+    store = { ...store, entries: { ...store.entries, [date]: { ...entry, tags, updatedAt: Date.now() } } };
+    const ok = J.saveStore(storage, KEY, store);
+    els.storageWarning.hidden = ok;
+    setStatus(ok ? '저장됨 · ' + timeFormat.format(new Date()) : '저장 실패');
+    renderSide();
+  }
+  els.entryTags.addEventListener('change', commitEntryTags);
+  els.entryTags.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    event.preventDefault();
+    commitEntryTags();
+    const entry = store.entries[date];
+    els.entryTags.value = entry ? (entry.tags || []).join(', ') : '';
+  });
+
+  els.toNote.addEventListener('click', () => {
+    if (!isDate(date) || !blocks) return;
+    flush();
+    const from = date;
+    const entry = store.entries[from];
+    const result = N.noteFromJournal(notes, {
+      date: from,
+      blocks,
+      tags: entry ? entry.tags : [],
+      title: `${Core.formatDateLong(from)} 일기`,
+    });
+    notes = result.store;
+    saveNotes();
+    go(NOTE_PREFIX + result.note.id);
+    onRoute();
+    els.ntTitle.focus();
+    els.ntTitle.select();
+    setStatus('일기를 노트로 보냈어요 · 관련 일기로 연결됨');
+  });
+
+  els.ntJournalDate.addEventListener('change', () => updateOpenNote({ journalDate: els.ntJournalDate.value || null }));
 
   App.onChange(onTodosChange);
 

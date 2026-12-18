@@ -4,7 +4,8 @@
  * 저장소 'todo-app/notes/v1':
  *   { version, notebooks: { [id]: Notebook }, notes: { [id]: Note } }
  *   Notebook = { id, name, parentId(null=최상위), createdAt, updatedAt }   — 2단계까지(최상위 · 하위)
- *   Note     = { id, title, notebookId(null=노트북 없음), tags[], pinned, blocks[], createdAt, updatedAt }
+ *   Note     = { id, title, notebookId(null=노트북 없음), tags[], pinned, journalDate(관련 일기 'YYYY-MM-DD'|null),
+ *               blocks[], createdAt, updatedAt }
  * 노트 본문 블록은 일기와 같은 블록(JournalCore.createBlock)을 쓴다.
  * id를 열쇠로 둔 객체라 동기화(SyncCore)에서 항목 하나씩(note:<id>, notebook:<id>) 주고받는다.
  */
@@ -58,6 +59,7 @@
       notebookId: typeof value.notebookId === 'string' && value.notebookId ? value.notebookId : null,
       tags: Core.normalizeTags(value.tags),
       pinned: value.pinned === true,
+      journalDate: Core.normalizeDueDate(value.journalDate),
       blocks: blocks.length ? blocks : [J.createBlock('text')],
       createdAt: time(value.createdAt),
       updatedAt: time(value.updatedAt),
@@ -194,14 +196,19 @@
   // ---------------------------------------------------------------- 노트
 
   /** 새 노트(빈 텍스트 블록 하나). @returns {{store, note}} */
-  function createNote(store, { title = '', notebookId = null, tags = [], id = Core.createId(), now = Date.now() } = {}) {
+  function createNote(
+    store,
+    { title = '', notebookId = null, tags = [], journalDate = null, blocks = null, id = Core.createId(), now = Date.now() } = {}
+  ) {
+    const body = blocks ? J.sanitizeBlocks(blocks) : [];
     const note = {
       id,
       title: cleanTitle(title),
       notebookId: notebookId && store.notebooks[notebookId] ? notebookId : null,
       tags: Core.normalizeTags(tags),
       pinned: false,
-      blocks: [J.createBlock('text')],
+      journalDate: Core.normalizeDueDate(journalDate),
+      blocks: body.length ? body : [J.createBlock('text')],
       createdAt: now,
       updatedAt: now,
     };
@@ -220,11 +227,12 @@
     if ('notebookId' in patch) next.notebookId = patch.notebookId && store.notebooks[patch.notebookId] ? patch.notebookId : null;
     if ('tags' in patch) next.tags = Core.normalizeTags(patch.tags);
     if ('pinned' in patch) next.pinned = patch.pinned === true;
+    if ('journalDate' in patch) next.journalDate = Core.normalizeDueDate(patch.journalDate);
     if ('blocks' in patch) {
       const blocks = J.sanitizeBlocks(patch.blocks);
       next.blocks = blocks.length ? blocks : [J.createBlock('text')];
     }
-    const same = ['title', 'notebookId', 'pinned'].every((k) => next[k] === note[k]) &&
+    const same = ['title', 'notebookId', 'pinned', 'journalDate'].every((k) => next[k] === note[k]) &&
       JSON.stringify(next.tags) === JSON.stringify(note.tags) &&
       JSON.stringify(next.blocks) === JSON.stringify(note.blocks);
     if (same) return store;
@@ -312,6 +320,55 @@
     return Array.from(map.values()).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'ko'));
   }
 
+  /**
+   * 일기 → 새 노트(복사). 할 일 연결(todoId·날짜)은 빼고 체크만 남긴다(할 일이 두 번 생기지 않게).
+   * 관련 일기 날짜를 달아 두어 서로 오갈 수 있다. @returns {{store, note}}
+   */
+  function noteFromJournal(store, { date, blocks, tags = [], title = '', notebookId = null, id, now } = {}) {
+    const copied = (blocks || []).map((b) => J.createBlock(b.type, b.text, { checked: b.checked }));
+    return createNote(store, { title, notebookId, tags, journalDate: date, blocks: copied, id, now });
+  }
+
+  /** 관련 일기가 date인 노트들(최근에 고친 순). */
+  function notesForDate(store, date) {
+    if (!date) return [];
+    return Object.values(store.notes)
+      .filter((note) => note.journalDate === date)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  /**
+   * 통합 검색용: 모든 키워드가 들어 있는 노트와, 키워드가 나오는 블록들(최근에 고친 순).
+   * 제목·태그·노트북 이름에만 맞으면 blocks는 비어 있다.
+   */
+  function searchNotes(store, terms) {
+    if (!terms.length) return [];
+    return Object.values(store.notes)
+      .filter((note) => terms.every((term) => haystack(store, note).includes(term)))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map((note) => ({
+        note,
+        blocks: note.blocks.filter((b) => {
+          const text = b.text.normalize('NFC').toLowerCase();
+          return text && terms.some((t) => text.includes(t));
+        }),
+      }));
+  }
+
+  /** 태그 목록 여러 개({tag, count}[])를 합친다(대소문자 무시, 많이 쓴 순). */
+  function combineTags(...lists) {
+    const map = new Map();
+    for (const list of lists) {
+      for (const { tag, count } of list) {
+        const key = tag.toLowerCase();
+        const item = map.get(key) || { tag, count: 0 };
+        item.count += count;
+        map.set(key, item);
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'ko'));
+  }
+
   /** 복사용 글: 제목 + 본문 */
   function noteToText(note) {
     const body = J.blocksToText(note.blocks);
@@ -344,6 +401,10 @@
     listNotes,
     counts,
     allTags,
+    noteFromJournal,
+    notesForDate,
+    searchNotes,
+    combineTags,
     noteToText,
   });
 })(globalThis);
