@@ -180,7 +180,7 @@
   }
 
   function createEntry(date, blocks, now = Date.now()) {
-    return { date, blocks, createdAt: now, updatedAt: now };
+    return { date, blocks, tags: [], createdAt: now, updatedAt: now };
   }
 
   /** 제목·빈 블록만 있는 일기는 '내용 없음'. 달력 표시·목록에 쓴다. */
@@ -223,6 +223,7 @@
       store.entries[date] = {
         date,
         blocks,
+        tags: Core.normalizeTags(entry.tags), // 태그(노트와 함께 모아 보기). 예전 일기에는 없다
         createdAt: Number.isFinite(entry.createdAt) ? entry.createdAt : 0,
         updatedAt: Number.isFinite(entry.updatedAt) ? entry.updatedAt : 0,
       };
@@ -354,7 +355,8 @@
     const results = [];
     for (const date of entryDates(store)) {
       const entry = store.entries[date];
-      const whole = entry.blocks.map((b) => b.text).join('\n').normalize('NFC').toLowerCase();
+      const tags = (entry.tags || []).map((t) => '#' + t);
+      const whole = [...entry.blocks.map((b) => b.text), ...tags].join('\n').normalize('NFC').toLowerCase();
       if (!terms.every((t) => whole.includes(t))) continue;
       const blocks = entry.blocks.filter((b) => {
         const text = b.text.normalize('NFC').toLowerCase();
@@ -363,6 +365,27 @@
       results.push({ date, blocks });
     }
     return results;
+  }
+
+  /** 태그가 붙은 일기 날짜들(최근 날짜부터). 대소문자 무시. */
+  function datesWithTag(store, tag) {
+    const key = String(tag || '').toLowerCase();
+    if (!key) return [];
+    return entryDates(store).filter((d) => (store.entries[d].tags || []).some((t) => t.toLowerCase() === key));
+  }
+
+  /** 일기에 쓰인 태그와 일기 수(많이 쓴 순, 같으면 이름순). */
+  function allTags(store) {
+    const map = new Map();
+    for (const entry of Object.values(store.entries)) {
+      for (const tag of entry.tags || []) {
+        const key = tag.toLowerCase();
+        const item = map.get(key) || { tag, count: 0 };
+        item.count += 1;
+        map.set(key, item);
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'ko'));
   }
 
   /** 일기들에 쓰인 제목 목록(많이 쓴 순, 같으면 먼저 나온 순). 모아 보기 선택지. */
@@ -615,6 +638,8 @@
     syncBlocksFromTodos,
     syncStoreFromTodos,
     search,
+    datesWithTag,
+    allTags,
     headingNames,
     sectionBlocks,
     collectSection,

@@ -13,7 +13,7 @@
   const UNDO_TIMEOUT_MS = 6000;
   const UNDO_SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘Z' : 'Ctrl+Z';
   const FILTER_LABELS = { all: '전체', active: '진행 중', completed: '완료', overdue: '기한 지남' };
-  const SECTION_TITLES = { journal: '일기', notes: '노트', report: '주간 업무 보고' };
+  const SECTION_TITLES = { journal: '기록', notes: '기록', report: '주간 업무 보고' }; // 일기·노트는 '기록' 탭 하나
 
   const byId = (id) => document.getElementById(id);
   const els = {
@@ -244,7 +244,8 @@
       els.report.hidden = sectionView !== 'report';
       els.appTitle.textContent = SECTION_TITLES[sectionView] || (archiveView ? '완료한 일' : '할 일');
       for (const tab of els.viewTabs) {
-        const active = tab.dataset.view === (sectionView || 'todos');
+        const view = sectionView === 'journal' || sectionView === 'notes' ? 'records' : sectionView || 'todos';
+        const active = tab.dataset.view === view;
         if (active) tab.setAttribute('aria-current', 'page');
         else tab.removeAttribute('aria-current');
       }

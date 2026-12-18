@@ -4519,3 +4519,93 @@ body[data-view="report"] .layout > .page {
 .nt-card > .jr-side-title:first-child {
   margin-top: 0;
 }
+
+/* ------------------------------------------------------------------ 기록: [일기 | 노트] 전환 · 함께 찾기 */
+
+.rec-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin-bottom: 16px;
+}
+
+.rec-switch {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-muted);
+}
+
+.rec-switch-btn {
+  padding: 7px 20px;
+  border-radius: 9px;
+  color: var(--text-muted);
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.rec-switch-btn:hover {
+  color: var(--text);
+}
+
+.rec-switch-btn[aria-current="page"] {
+  background: var(--surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  color: var(--text);
+}
+
+.rec-search {
+  flex: 1 1 260px;
+  margin: 0;
+}
+
+.jr-result-section {
+  margin: 6px 0 -8px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+  list-style: none;
+}
+
+.jr-result-section:first-child {
+  margin-top: 0;
+}
+
+.jr-entry-meta {
+  display: flex;
+  margin: -6px 0 12px;
+}
+
+.jr-linked-notes {
+  margin-top: 18px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--border);
+}
+
+.jr-linked-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.jr-side-note {
+  margin-left: 4px;
+  color: var(--text-subtle);
+  font-weight: 400;
+}
+
+.nt-first {
+  margin-top: 0;
+}
+
+.nt-journal-link {
+  padding-left: 0;
+  text-decoration: none;
+}
