@@ -259,8 +259,38 @@
     }
   }
 
+  /**
+   * 이 기기의 저장소가 바깥에서 지워졌는지(브라우저의 '사이트 데이터 삭제' 등) 확인한다.
+   * 지워져도 열려 있던 앱의 메모리에는 로그인과 '지난번 맞춘 목록'이 남는데, 그대로 맞추면
+   * 사라진 항목을 '사용자가 지움'으로 알고 서버와 다른 기기에서까지 지운다. 그래서 여기서 멈춘다.
+   * 로그인 기록이 저장소에서 사라졌으면 로그아웃 상태로 돌린다(서버에는 아무것도 보내지 않는다).
+   */
+  function storageWasCleared() {
+    if (!session) return false;
+    const stored = readJson(SESSION_KEY);
+    if (stored && stored.refresh_token) return false;
+    session = null;
+    state = null;
+    cursor = 0;
+    lastRaws = null;
+    feed = undefined;
+    setStatus('signed-out', '이 기기의 저장 데이터가 지워져 동기화를 멈췄어요. 다시 로그인하면 서버의 내용을 받아 와요.');
+    return true;
+  }
+
+  /** 한꺼번에 지우기를 올려도 되는지 묻는다. 취소하면 서버의 내용으로 되돌린다. */
+  function confirmMassDeletion(found) {
+    return window.confirm(
+      `이 기기에서 ${S.deletionText(found.counts)}이 한꺼번에 지워졌어요.\n\n` +
+        '[확인] 다른 기기와 서버에서도 지워요.\n' +
+        '[취소] 지우지 않고, 서버에 있는 내용으로 이 기기를 되돌려요.\n\n' +
+        '직접 지운 게 아니라면 [취소]를 눌러 주세요.',
+    );
+  }
+
   async function sync() {
     if (!CONFIGURED || !session || !storage) return;
+    if (storageWasCleared()) return;
     if (running) {
       again = true;
       return;
@@ -273,6 +303,11 @@
       // 다른 탭이 먼저 맞췄을 수 있으니 저장된 기록을 다시 읽는다
       const saved = readJson(STATE_KEY);
       if (saved && saved.base && typeof saved.base === 'object') state = saved;
+      else if (state) {
+        // 맞춘 기록이 저장소에서 사라졌다: 메모리에 남은 기록으로 맞추면 사라진 항목을 지움으로 올린다.
+        // 처음 로그인할 때처럼 서버와 합치기만 한다(지우지 않는다).
+        state = null;
+      }
       if (!state || state.userId !== session.user.id) {
         state = { userId: session.user.id, base: {}, lastSync: 0 };
         cursor = 0;
@@ -294,6 +329,22 @@
       const latest = readRaws();
       lastRaws = rawsKey(latest);
       const outgoing = S.plan(state.base, S.itemsFromRaws(latest), []).push;
+      const found = S.massDeletion(state.base, outgoing);
+      if (found.risky) {
+        if (document.visibilityState !== 'visible') {
+          // 화면이 안 보일 때는 묻지 않고 미룬다(다시 보일 때 묻는다)
+          setStatus('ok', '지운 항목은 앱을 다시 열면 확인해요.');
+          return;
+        }
+        if (!confirmMassDeletion(found)) {
+          state.base = S.forgetKeys(state.base, found.keys);
+          cursor = 0; // 서버의 행을 처음부터 다시 받아 되돌린다
+          saveState();
+          again = true;
+          setStatus('syncing', '서버의 내용으로 되돌리는 중이에요…');
+          return;
+        }
+      }
       if (outgoing.length) await push(outgoing);
 
       state.lastSync = Date.now();
@@ -326,6 +377,7 @@
   /** 로컬 저장소가 바뀌었는지 살핀다. 바뀌었으면 잠시 뒤 올린다. */
   function watch() {
     if (!CONFIGURED || !session || !storage) return;
+    if (storageWasCleared()) return;
     const key = rawsKey(readRaws());
     if (lastRaws === null) {
       lastRaws = key;
@@ -494,7 +546,8 @@
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     const days = backup.journal && backup.journal.entries ? Object.keys(backup.journal.entries).length : 0;
-    backupStatus(`받았어요 — 할 일 ${backup.todos.length}건, 일기 ${days}일`);
+    const noteCount = backup.notes && backup.notes.notes ? Object.keys(backup.notes.notes).length : 0;
+    backupStatus(`받았어요 — 할 일 ${backup.todos.length}건, 일기 ${days}일${noteCount ? `, 노트 ${noteCount}건` : ''}`);
   });
 
   els.backupImport.addEventListener('click', () => {
@@ -511,6 +564,7 @@
       const parsed = B.parseBackup(await file.text(), {
         todos: window.TodoCore && window.TodoCore.sanitizeTodos,
         journal: window.JournalCore && window.JournalCore.sanitizeStore,
+        notes: window.NotesCore && window.NotesCore.sanitizeStore,
       });
       const plan = B.planMerge(readRaws(), parsed.raws);
       if (!plan.total) {

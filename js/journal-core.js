@@ -180,7 +180,7 @@
   }
 
   function createEntry(date, blocks, now = Date.now()) {
-    return { date, blocks, createdAt: now, updatedAt: now };
+    return { date, blocks, tags: [], createdAt: now, updatedAt: now };
   }
 
   /** 제목·빈 블록만 있는 일기는 '내용 없음'. 달력 표시·목록에 쓴다. */
@@ -223,6 +223,7 @@
       store.entries[date] = {
         date,
         blocks,
+        tags: Core.normalizeTags(entry.tags), // 태그(노트와 함께 모아 보기). 예전 일기에는 없다
         createdAt: Number.isFinite(entry.createdAt) ? entry.createdAt : 0,
         updatedAt: Number.isFinite(entry.updatedAt) ? entry.updatedAt : 0,
       };
@@ -354,7 +355,8 @@
     const results = [];
     for (const date of entryDates(store)) {
       const entry = store.entries[date];
-      const whole = entry.blocks.map((b) => b.text).join('\n').normalize('NFC').toLowerCase();
+      const tags = (entry.tags || []).map((t) => '#' + t);
+      const whole = [...entry.blocks.map((b) => b.text), ...tags].join('\n').normalize('NFC').toLowerCase();
       if (!terms.every((t) => whole.includes(t))) continue;
       const blocks = entry.blocks.filter((b) => {
         const text = b.text.normalize('NFC').toLowerCase();
@@ -363,6 +365,27 @@
       results.push({ date, blocks });
     }
     return results;
+  }
+
+  /** 태그가 붙은 일기 날짜들(최근 날짜부터). 대소문자 무시. */
+  function datesWithTag(store, tag) {
+    const key = String(tag || '').toLowerCase();
+    if (!key) return [];
+    return entryDates(store).filter((d) => (store.entries[d].tags || []).some((t) => t.toLowerCase() === key));
+  }
+
+  /** 일기에 쓰인 태그와 일기 수(많이 쓴 순, 같으면 이름순). */
+  function allTags(store) {
+    const map = new Map();
+    for (const entry of Object.values(store.entries)) {
+      for (const tag of entry.tags || []) {
+        const key = tag.toLowerCase();
+        const item = map.get(key) || { tag, count: 0 };
+        item.count += 1;
+        map.set(key, item);
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'ko'));
   }
 
   /** 일기들에 쓰인 제목 목록(많이 쓴 순, 같으면 먼저 나온 순). 모아 보기 선택지. */
@@ -492,6 +515,41 @@
     return out;
   }
 
+  /**
+   * 블록을 붙여넣기 좋은 일반 글로(메신저·메일·Word용). 목록 표시는 •, 번호, ☐/☑로 남기고
+   * 블록 사이는 한 줄씩 띄운다(목록끼리는 붙인다). 끝의 빈 블록은 뺀다.
+   */
+  function blocksToText(blocks) {
+    const list = Array.isArray(blocks) ? blocks.slice() : [];
+    while (list.length && list[list.length - 1].type !== 'divider' && !list[list.length - 1].text.trim()) list.pop();
+    const numbers = numberLabels(list);
+    let out = '';
+    list.forEach((block, i) => {
+      const text = block.text;
+      const indent = (prefix) => {
+        const [first, ...rest] = text.split('\n');
+        const pad = ' '.repeat(Array.from(prefix).length);
+        return [prefix + first, ...rest.map((line) => (line ? pad + line : ''))].join('\n');
+      };
+      let line;
+      switch (block.type) {
+        case 'bullet': line = indent('• '); break;
+        case 'number': line = indent(numbers.get(i) + '. '); break;
+        case 'todo': line = indent(block.checked ? '☑ ' : '☐ ') + (block.dueDate ? ` (${block.dueDate})` : ''); break;
+        case 'quote': line = text.split('\n').map((l) => '│ ' + l).join('\n'); break;
+        case 'callout': line = indent('💡 '); break;
+        case 'divider': line = '────────'; break;
+        default: line = text;
+      }
+      if (i > 0) {
+        const tight = LIST_TYPES.includes(list[i - 1].type) && LIST_TYPES.includes(block.type);
+        out += tight ? '\n' : '\n\n';
+      }
+      out += line;
+    });
+    return out;
+  }
+
   /** 일기 전체를 마크다운으로(오래된 날짜부터). 빈 블록은 뺀다. */
   function storeToMarkdown(store) {
     const parts = ['# 일기', ''];
@@ -580,10 +638,13 @@
     syncBlocksFromTodos,
     syncStoreFromTodos,
     search,
+    datesWithTag,
+    allTags,
     headingNames,
     sectionBlocks,
     collectSection,
     blocksToMarkdown,
+    blocksToText,
     storeToMarkdown,
     buildBackup,
     parseBackup,

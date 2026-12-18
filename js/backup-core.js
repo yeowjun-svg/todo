@@ -12,7 +12,14 @@
   const S = global.SyncCore;
   const APP = 'todo-app';
   const VERSION = 1;
-  const KINDS = Object.freeze({ todo: 'todos', meeting: 'meetings', journal: 'journal', 'journal-template': 'template' });
+  const KINDS = Object.freeze({
+    todo: 'todos',
+    meeting: 'meetings',
+    journal: 'journal',
+    'journal-template': 'template',
+    note: 'notes',
+    notebook: 'notebooks',
+  });
 
   function parseRaw(raw, fallback) {
     try {
@@ -27,6 +34,7 @@
     const todos = parseRaw(raws.todos, []);
     const meetings = parseRaw(raws.meetings, []);
     const journal = parseRaw(raws.journal, null);
+    const notes = parseRaw(raws.notes, null);
     return {
       app: APP,
       version: VERSION,
@@ -34,6 +42,7 @@
       todos: Array.isArray(todos) ? todos : [],
       meetings: Array.isArray(meetings) ? meetings : [],
       journal: journal && typeof journal === 'object' && !Array.isArray(journal) ? journal : null,
+      notes: notes && typeof notes === 'object' && !Array.isArray(notes) ? notes : null,
     };
   }
 
@@ -61,18 +70,22 @@
     const todos = tidy(clean.todos, Array.isArray(data.todos) ? data.todos : []);
     const meetings = tidy(clean.meetings, Array.isArray(data.meetings) ? data.meetings : []);
     const journal = data.journal && typeof data.journal === 'object' ? tidy(clean.journal, data.journal) : null;
+    // 노트가 없던 예전 백업에는 notes가 없다
+    const notes = data.notes && typeof data.notes === 'object' && !Array.isArray(data.notes) ? tidy(clean.notes, data.notes) : null;
     return {
       raws: {
         todos: JSON.stringify(todos),
         meetings: JSON.stringify(meetings),
         journal: journal ? JSON.stringify(journal) : null,
+        notes: notes ? JSON.stringify(notes) : null,
       },
       exportedAt: typeof data.exportedAt === 'string' ? data.exportedAt : '',
     };
   }
 
   function emptyCounts() {
-    return { todos: { added: 0, replaced: 0 }, meetings: { added: 0, replaced: 0 }, journal: { added: 0, replaced: 0 }, template: { added: 0, replaced: 0 } };
+    const zero = () => ({ added: 0, replaced: 0 });
+    return { todos: zero(), meetings: zero(), journal: zero(), template: zero(), notes: zero(), notebooks: zero() };
   }
 
   /**
@@ -116,6 +129,8 @@
     part('회의록', '건', counts.meetings);
     part('일기', '일', counts.journal);
     if (counts.template.added || counts.template.replaced) lines.push('일기 양식: 바꿈');
+    part('노트', '건', counts.notes);
+    part('노트북', '개', counts.notebooks);
     return lines;
   }
 

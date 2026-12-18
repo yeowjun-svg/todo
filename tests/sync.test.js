@@ -269,6 +269,55 @@
     assert(BK.fileName(new Date(2026, 11, 1)) === '할일앱-전체백업-2026-12-01.json');
   });
 
+  // ---------------------------------------------------------------- 한꺼번에 지우기 막기
+
+  const keyBase = (keyList) => Object.fromEntries(keyList.map((k) => [k, 'h']));
+  const gone = (keyList) => keyList.map((key) => ({ key, data: null }));
+
+  test('massDeletion: 저장소가 비어 전부 지우려 하면 확인 대상', () => {
+    const todoKeys = Array.from({ length: 13 }, (_, i) => 'todo:t' + i);
+    const base = keyBase([...todoKeys, 'meeting:m1', 'meeting:m2', 'meta:todo-order']);
+    // 실제 사고와 같은 모양: 저장소가 비면 plan이 모든 항목의 삭제를 올리려 한다
+    const pushed = S.plan(base, S.itemsFromRaws(raws()), []).push;
+    const found = S.massDeletion(base, pushed);
+    assert(found.risky, '확인 대상');
+    assertEqual(found.counts, { todo: 13, meeting: 2, journal: 0, note: 0, notebook: 0 });
+    assertEqual(found.total, 15);
+    assert(!found.keys.includes('meta:todo-order'), '순서 정보는 세지 않음');
+    assertEqual(S.deletionText(found.counts), '할 일 13건 · 회의록 2건');
+  });
+
+  test('massDeletion: 한두 건 지우기는 묻지 않는다', () => {
+    const base = keyBase(['todo:a', 'todo:b', 'todo:c', 'todo:d']);
+    assert(!S.massDeletion(base, gone(['todo:a'])).risky, '1건');
+    assert(!S.massDeletion(base, gone(['todo:a', 'todo:b'])).risky, '4건 중 2건');
+    assert(!S.massDeletion(base, [{ key: 'todo:a', data: todo('a', '고침') }]).risky, '수정은 삭제 아님');
+  });
+
+  test('massDeletion: 5건 이상이거나 남은 것을 모두 지우면 묻는다', () => {
+    const many = Array.from({ length: 8 }, (_, i) => 'todo:t' + i);
+    assert(S.massDeletion(keyBase(many), gone(many.slice(0, 5))).risky, '5건');
+    assert(!S.massDeletion(keyBase(many), gone(many.slice(0, 4))).risky, '8건 중 4건');
+    assert(S.massDeletion(keyBase(['todo:a', 'todo:b']), gone(['todo:a', 'todo:b'])).risky, '2건 모두');
+    assert(!S.massDeletion(keyBase(['todo:a']), gone(['todo:a'])).risky, '마지막 1건은 그냥 지움');
+  });
+
+  test('forgetKeys: 되돌리면 다음 동기화에서 서버 내용을 다시 받는다', () => {
+    const t = { a: todo('a', '가'), b: todo('b', '나'), c: todo('c', '다') };
+    const serverRows = Object.values(t).map((x, i) => row('todo:' + x.id, x, i + 1));
+    serverRows.push(row(S.ORDER_ID, ['c', 'a', 'b'], 9));
+    const realBase = S.hashItems(S.itemsFromRaws(raws({ todos: Object.values(t) })));
+    const found = S.massDeletion(realBase, S.plan(realBase, S.itemsFromRaws(raws()), []).push);
+    assert(found.risky, '전부 지움');
+    const next = S.forgetKeys(realBase, found.keys);
+    const p = S.plan(next, S.itemsFromRaws(raws()), serverRows);
+    assertEqual(keys(p.apply), [S.ORDER_ID, 'todo:a', 'todo:b', 'todo:c'], '서버에서 받음(순서 포함)');
+    assertEqual(p.push.filter((x) => x.data === null).length, 0, '지움은 올리지 않음');
+    // 받은 뒤 다시 계산해도 올릴 것이 없다(서버와 같아짐)
+    const restored = S.applyChanges(raws(), p.apply).raws;
+    assertEqual(S.plan(p.base, S.itemsFromRaws(restored), []).push, [], '되돌린 뒤 올릴 것 없음');
+    assertEqual(JSON.parse(restored.todos).map((x) => x.id), ['c', 'a', 'b'], '서버 순서 그대로');
+  });
   // ---------------------------------------------------------------- 결과 표시
 
   const failed = results.filter((r) => !r.ok);

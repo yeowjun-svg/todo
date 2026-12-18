@@ -117,11 +117,76 @@ PC 구글 캘린더 → 왼쪽 **다른 캘린더** 옆 **+** → **URL로 추�
 - 구글은 구독 캘린더를 몇 시간~하루 간격으로 새로 읽으므로 반영이 늦을 수 있다.
 - 주소가 새어 나갔다면 [주소 바꾸기]. 예전 주소는 바로 동작하지 않게 된다.
 
+## 7. 서버 휴지통 (권장)
+
+동기화로 지운 항목의 마지막 내용을 서버에 따로 남겨 둔다. 실수로 지워져도(다른 기기까지 지워져도) 여기서 되살릴 수 있다.
+한 번만 실행한다. **SQL Editor** → 새 쿼리에 붙여 넣고 **Run**.
+
+```sql
+-- 지운 항목의 마지막 내용을 남기는 표. 본인 것만 읽을 수 있고, 앱은 여기에 직접 쓰지 않는다.
+create table if not exists public.items_trash (
+  user_id    uuid not null,
+  kind       text not null,
+  id         text not null,
+  data       jsonb not null,
+  deleted_at timestamptz not null default now()
+);
+create index if not exists items_trash_user_time on public.items_trash (user_id, deleted_at desc);
+alter table public.items_trash enable row level security;
+drop policy if exists "trash select own" on public.items_trash;
+create policy "trash select own" on public.items_trash for select to authenticated using (auth.uid() = user_id);
+grant select on public.items_trash to authenticated;
+
+-- 항목이 '지움'으로 바뀌기 직전의 내용을 휴지통에 옮겨 둔다.
+create or replace function public.items_keep_deleted() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.deleted and not old.deleted and old.data is not null then
+    insert into public.items_trash (user_id, kind, id, data) values (old.user_id, old.kind, old.id, old.data);
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists items_keep_deleted on public.items;
+create trigger items_keep_deleted before update on public.items
+  for each row execute function public.items_keep_deleted();
+```
+
+`Success. No rows returned`가 나오면 된다. 이 설정 **이후에** 지운 항목부터 남는다(이전에 지운 것은 되살릴 수 없다).
+
+**휴지통 보기** — 최근에 지운 것부터:
+
+```sql
+select kind, data->>'title' as 제목, deleted_at at time zone 'Asia/Seoul' as 지운_시각
+from public.items_trash
+order by deleted_at desc
+limit 50;
+```
+
+**되살리기** — 아래 `interval '1 day'`를 되살릴 기간으로 바꿔 실행한다(지난 하루 동안 지운 것).
+서버의 항목이 되살아나면 각 기기는 다음 동기화 때 받아 간다.
+
+```sql
+update public.items i
+set data = t.data, deleted = false
+from (
+  select distinct on (user_id, kind, id) user_id, kind, id, data
+  from public.items_trash
+  where deleted_at > now() - interval '1 day'
+  order by user_id, kind, id, deleted_at desc
+) t
+where i.user_id = t.user_id and i.kind = t.kind and i.id = t.id and i.deleted;
+```
+
+**오래된 휴지통 비우기**(선택, 가끔): `delete from public.items_trash where deleted_at < now() - interval '30 days';`
+
 ## 동작 방식
 
 - 로그인하면 이 기기의 데이터와 서버 데이터를 항목별로 합친다(처음 로그인할 때 서로 없는 것은 모두 남는다).
 - 고친 내용은 몇 초 안에 올라가고, 다른 기기는 앱을 열 때·다시 볼 때·30초마다 받아 온다.
 - 인터넷이 끊겨도 그대로 쓸 수 있고, 연결되면 맞춘다.
 - 같은 항목을 두 기기에서 맞추기 전에 각각 고쳤다면, 나중에 맞춘 기기 쪽이 남는다.
+- **한꺼번에 지우기 확인** — 한 번에 5건 이상 지우거나 남은 항목을 모두 지우면, 서버에 올리기 전에 묻는다. [취소]하면 지우지 않고 서버의 내용으로 되돌린다. 앱이 화면에 보이지 않을 때는 묻지 않고 미뤘다가 다시 열 때 묻는다.
+- **저장 데이터가 지워졌을 때** — 앱이 열린 채로 브라우저의 사이트 데이터가 지워지면, 동기화를 멈추고 로그아웃 상태로 돌린다(서버에는 아무것도 보내지 않는다). 다시 로그인하면 서버의 내용을 받아 온다. 브라우저 캐시를 지울 때는 '캐시된 이미지 및 파일'만 고르고 '쿠키 및 사이트 데이터'는 빼는 것이 안전하다.
   일기는 하루치, 할 일은 한 건이 한 항목이다.
 - 로그아웃해도 이 기기의 데이터는 지워지지 않는다.
