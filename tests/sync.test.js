@@ -281,7 +281,7 @@
     const pushed = S.plan(base, S.itemsFromRaws(raws()), []).push;
     const found = S.massDeletion(base, pushed);
     assert(found.risky, '확인 대상');
-    assertEqual(found.counts, { todo: 13, meeting: 2, journal: 0 });
+    assertEqual(found.counts, { todo: 13, meeting: 2, journal: 0, note: 0, notebook: 0 });
     assertEqual(found.total, 15);
     assert(!found.keys.includes('meta:todo-order'), '순서 정보는 세지 않음');
     assertEqual(S.deletionText(found.counts), '할 일 13건 · 회의록 2건');

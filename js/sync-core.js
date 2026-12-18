@@ -5,7 +5,8 @@
  *   항목 키 = `${kind}:${id}`
  *     todo:<할 일 id>, meeting:<회의록 id>(회의록 기능은 없앴지만 이미 저장된 기록은 잃지 않게 그대로 오간다),
  *     journal:<YYYY-MM-DD>,
- *     journal-template:template(일기 양식), meta:todo-order(할 일 순서 = id 배열)
+ *     journal-template:template(일기 양식), meta:todo-order(할 일 순서 = id 배열),
+ *     note:<노트 id>, notebook:<노트북 id>
  *
  * 마지막으로 서버와 맞췄던 상태를 항목별 해시(base)로 기억해 두고,
  *   - 로컬 해시 ≠ base  → 이 기기에서 바뀜(올려야 함)
@@ -20,6 +21,7 @@
     todos: 'todo-app/todos/v1',
     meetings: 'todo-app/meetings/v1',
     journal: 'todo-app/journal/v1',
+    notes: 'todo-app/notes/v1',
   });
   const ORDER_ID = 'meta:todo-order';
   const TEMPLATE_ID = 'journal-template:template';
@@ -80,8 +82,15 @@
     return { ...value, entries, template: Array.isArray(value.template) ? value.template : null };
   }
 
+  function parseNotes(raw) {
+    const value = parse(raw, null);
+    const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return { version: 1, notebooks: {}, notes: {} };
+    return { ...value, notebooks: obj(value.notebooks), notes: obj(value.notes) };
+  }
+
   /**
-   * 저장소 원문 세 개({todos, meetings, journal}: 문자열|null)를 항목 맵으로 바꾼다.
+   * 저장소 원문({todos, meetings, journal, notes}: 문자열|null)을 항목 맵으로 바꾼다.
    * @returns {Map<string, any>} 키 → 데이터
    */
   function itemsFromRaws(raws) {
@@ -95,6 +104,13 @@
       if (entry && typeof entry === 'object') items.set('journal:' + date, entry);
     }
     if (journal.template) items.set(TEMPLATE_ID, journal.template);
+    const notes = parseNotes(raws.notes);
+    for (const [id, book] of Object.entries(notes.notebooks)) {
+      if (id && book && typeof book === 'object') items.set('notebook:' + id, book);
+    }
+    for (const [id, note] of Object.entries(notes.notes)) {
+      if (id && note && typeof note === 'object') items.set('note:' + id, note);
+    }
     return items;
   }
 
@@ -123,7 +139,7 @@
    * 서버에서 받은 변경을 저장소 원문에 반영한다.
    * @param raws {todos, meetings, journal} 원문
    * @param changes Array<{key, data}> — data가 null이면 지움
-   * @returns {{raws, changed: string[]}} 새 원문과 바뀐 저장소 이름들('todos'|'meetings'|'journal')
+   * @returns {{raws, changed: string[]}} 새 원문과 바뀐 저장소 이름들('todos'|'meetings'|'journal'|'notes')
    */
   function applyChanges(raws, changes) {
     const next = { ...raws };
@@ -131,6 +147,7 @@
     let todos = null;
     let meetings = null;
     let journal = null;
+    let notes = null;
     let order;
     const upsert = (list, item) => {
       const i = list.findIndex((x) => x.id === item.id);
@@ -158,6 +175,13 @@
         if (data) journal.entries[id] = data;
         else delete journal.entries[id];
         changed.add('journal');
+      } else if (kind === 'note' || kind === 'notebook') {
+        notes = notes || parseNotes(raws.notes);
+        const field = kind === 'note' ? 'notes' : 'notebooks';
+        notes[field] = { ...notes[field] };
+        if (data) notes[field][id] = { ...data, id };
+        else delete notes[field][id];
+        changed.add('notes');
       } else if (key === TEMPLATE_ID) {
         journal = journal || parseJournal(raws.journal);
         journal.template = Array.isArray(data) ? data : null;
@@ -171,6 +195,7 @@
     }
     if (meetings) next.meetings = JSON.stringify(meetings);
     if (journal) next.journal = JSON.stringify(journal);
+    if (notes) next.notes = JSON.stringify(notes);
     return { raws: next, changed: [...changed] };
   }
 
@@ -238,7 +263,7 @@
 
   /** 지운 것을 확인받는 기준: 한 번에 이만큼 이상 지우거나, 남은 항목을 모두 지울 때 */
   const MASS_DELETE_MIN = 5;
-  const CONTENT_KINDS = Object.freeze(['todo', 'meeting', 'journal']);
+  const CONTENT_KINDS = Object.freeze(['todo', 'meeting', 'journal', 'note', 'notebook']);
 
   /**
    * 올릴 변경 중 '한꺼번에 지우기'로 볼 만한 삭제를 센다.
@@ -246,11 +271,11 @@
    * 지우지 않도록 올리기 전에 확인받는 데 쓴다.
    * @param base 지난번 맞춘 해시 {key: hash}
    * @param push plan()의 push — Array<{key, data}>
-   * @returns {{risky: boolean, keys: string[], counts: {todo, meeting, journal}, total: number}}
+   * @returns {{risky: boolean, keys: string[], counts: {todo, meeting, journal, note, notebook}, total: number}}
    *   keys: 지우려는 내용 항목 키, total: 지난번 맞춘 내용 항목 수
    */
   function massDeletion(base, push) {
-    const counts = { todo: 0, meeting: 0, journal: 0 };
+    const counts = { todo: 0, meeting: 0, journal: 0, note: 0, notebook: 0 };
     const keys = [];
     for (const { key, data } of push) {
       const { kind } = splitKey(key);
@@ -270,6 +295,8 @@
     if (counts.todo) parts.push(`할 일 ${counts.todo}건`);
     if (counts.meeting) parts.push(`회의록 ${counts.meeting}건`);
     if (counts.journal) parts.push(`일기 ${counts.journal}일치`);
+    if (counts.note) parts.push(`노트 ${counts.note}건`);
+    if (counts.notebook) parts.push(`노트북 ${counts.notebook}개`);
     return parts.join(' · ');
   }
 
