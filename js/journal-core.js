@@ -492,6 +492,41 @@
     return out;
   }
 
+  /**
+   * 블록을 붙여넣기 좋은 일반 글로(메신저·메일·Word용). 목록 표시는 •, 번호, ☐/☑로 남기고
+   * 블록 사이는 한 줄씩 띄운다(목록끼리는 붙인다). 끝의 빈 블록은 뺀다.
+   */
+  function blocksToText(blocks) {
+    const list = Array.isArray(blocks) ? blocks.slice() : [];
+    while (list.length && list[list.length - 1].type !== 'divider' && !list[list.length - 1].text.trim()) list.pop();
+    const numbers = numberLabels(list);
+    let out = '';
+    list.forEach((block, i) => {
+      const text = block.text;
+      const indent = (prefix) => {
+        const [first, ...rest] = text.split('\n');
+        const pad = ' '.repeat(Array.from(prefix).length);
+        return [prefix + first, ...rest.map((line) => (line ? pad + line : ''))].join('\n');
+      };
+      let line;
+      switch (block.type) {
+        case 'bullet': line = indent('• '); break;
+        case 'number': line = indent(numbers.get(i) + '. '); break;
+        case 'todo': line = indent(block.checked ? '☑ ' : '☐ ') + (block.dueDate ? ` (${block.dueDate})` : ''); break;
+        case 'quote': line = text.split('\n').map((l) => '│ ' + l).join('\n'); break;
+        case 'callout': line = indent('💡 '); break;
+        case 'divider': line = '────────'; break;
+        default: line = text;
+      }
+      if (i > 0) {
+        const tight = LIST_TYPES.includes(list[i - 1].type) && LIST_TYPES.includes(block.type);
+        out += tight ? '\n' : '\n\n';
+      }
+      out += line;
+    });
+    return out;
+  }
+
   /** 일기 전체를 마크다운으로(오래된 날짜부터). 빈 블록은 뺀다. */
   function storeToMarkdown(store) {
     const parts = ['# 일기', ''];
@@ -584,6 +619,7 @@
     sectionBlocks,
     collectSection,
     blocksToMarkdown,
+    blocksToText,
     storeToMarkdown,
     buildBackup,
     parseBackup,

@@ -1,0 +1,349 @@
+/**
+ * NotesCore — 노트(날짜와 무관한 자유 메모)의 순수 로직. DOM·네트워크에 의존하지 않는다.
+ *
+ * 저장소 'todo-app/notes/v1':
+ *   { version, notebooks: { [id]: Notebook }, notes: { [id]: Note } }
+ *   Notebook = { id, name, parentId(null=최상위), createdAt, updatedAt }   — 2단계까지(최상위 · 하위)
+ *   Note     = { id, title, notebookId(null=노트북 없음), tags[], pinned, blocks[], createdAt, updatedAt }
+ * 노트 본문 블록은 일기와 같은 블록(JournalCore.createBlock)을 쓴다.
+ * id를 열쇠로 둔 객체라 동기화(SyncCore)에서 항목 하나씩(note:<id>, notebook:<id>) 주고받는다.
+ */
+(function (global) {
+  'use strict';
+
+  const Core = global.TodoCore;
+  const J = global.JournalCore;
+
+  const VERSION = 1;
+  const MAX_TITLE = 200;
+  const MAX_NOTEBOOK_NAME = 60;
+  const MAX_NOTEBOOKS = 200;
+  const MAX_NOTES = 5000;
+  const UNTITLED = '제목 없음';
+
+  /** 목록 필터: 전체 · 고정 · 노트북 없음 · 노트북 id */
+  const FILTER_ALL = 'all';
+  const FILTER_PINNED = 'pinned';
+  const FILTER_NONE = 'none';
+
+  function emptyStore() {
+    return { version: VERSION, notebooks: {}, notes: {} };
+  }
+
+  const time = (value) => (Number.isFinite(value) ? value : 0);
+  const cleanTitle = (value) => Core.normalizeTitle(value, MAX_TITLE);
+  const cleanName = (value) => Core.normalizeTitle(value, MAX_NOTEBOOK_NAME);
+
+  // ---------------------------------------------------------------- 정리(읽을 때)
+
+  function sanitizeNotebook(id, value) {
+    if (!value || typeof value !== 'object') return null;
+    const name = cleanName(value.name);
+    if (!name) return null;
+    return {
+      id,
+      name,
+      parentId: typeof value.parentId === 'string' && value.parentId && value.parentId !== id ? value.parentId : null,
+      createdAt: time(value.createdAt),
+      updatedAt: time(value.updatedAt),
+    };
+  }
+
+  function sanitizeNote(id, value) {
+    if (!value || typeof value !== 'object') return null;
+    const blocks = J.sanitizeBlocks(value.blocks);
+    return {
+      id,
+      title: cleanTitle(value.title),
+      notebookId: typeof value.notebookId === 'string' && value.notebookId ? value.notebookId : null,
+      tags: Core.normalizeTags(value.tags),
+      pinned: value.pinned === true,
+      blocks: blocks.length ? blocks : [J.createBlock('text')],
+      createdAt: time(value.createdAt),
+      updatedAt: time(value.updatedAt),
+    };
+  }
+
+  /**
+   * 저장된 값 → 깨끗한 저장소. 2단계를 넘는 노트북(부모가 하위 노트북이거나 없는 노트북)은 최상위로,
+   * 없는 노트북을 가리키는 노트는 '노트북 없음'으로 보여 준다.
+   */
+  function sanitizeStore(value) {
+    const store = emptyStore();
+    if (!value || typeof value !== 'object') return store;
+    const books = value.notebooks && typeof value.notebooks === 'object' ? value.notebooks : {};
+    for (const [id, raw] of Object.entries(books).slice(0, MAX_NOTEBOOKS)) {
+      const book = id && sanitizeNotebook(id, raw);
+      if (book) store.notebooks[id] = book;
+    }
+    for (const book of Object.values(store.notebooks)) {
+      const parent = book.parentId && store.notebooks[book.parentId];
+      if (!parent || parent.parentId) book.parentId = null;
+    }
+    const notes = value.notes && typeof value.notes === 'object' ? value.notes : {};
+    for (const [id, raw] of Object.entries(notes).slice(0, MAX_NOTES)) {
+      const note = id && sanitizeNote(id, raw);
+      if (!note) continue;
+      if (note.notebookId && !store.notebooks[note.notebookId]) note.notebookId = null;
+      store.notes[id] = note;
+    }
+    return store;
+  }
+
+  function loadStore(storage, key) {
+    if (!storage) return emptyStore();
+    try {
+      const raw = storage.getItem(key);
+      return raw ? sanitizeStore(JSON.parse(raw)) : emptyStore();
+    } catch {
+      return emptyStore();
+    }
+  }
+
+  /** 저장한다. 성공하면 true. */
+  function saveStore(storage, key, store) {
+    if (!storage) return false;
+    try {
+      storage.setItem(key, JSON.stringify(store));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // ---------------------------------------------------------------- 노트북
+
+  /** 최상위 노트북들(이름순)과 각 하위 노트북들. */
+  function notebookTree(store) {
+    const byName = (a, b) => a.name.localeCompare(b.name, 'ko') || a.createdAt - b.createdAt;
+    const all = Object.values(store.notebooks);
+    return all
+      .filter((b) => !b.parentId)
+      .sort(byName)
+      .map((book) => ({ book, children: all.filter((c) => c.parentId === book.id).sort(byName) }));
+  }
+
+  /** 노트북과 그 하위 노트북 id들. */
+  function familyIds(store, id) {
+    if (!store.notebooks[id]) return [];
+    return [id, ...Object.values(store.notebooks).filter((b) => b.parentId === id).map((b) => b.id)];
+  }
+
+  /** 노트북 경로 이름: '고객사 / A사' */
+  function notebookPath(store, id) {
+    const book = id && store.notebooks[id];
+    if (!book) return '';
+    const parent = book.parentId && store.notebooks[book.parentId];
+    return parent ? `${parent.name} / ${book.name}` : book.name;
+  }
+
+  /**
+   * 노트북을 만든다. parentId가 있으면 그 아래(하위는 최상위 노트북 아래에만).
+   * @returns {{store, notebook} | {error: string}}
+   */
+  function createNotebook(store, name, parentId = null, { id = Core.createId(), now = Date.now() } = {}) {
+    const clean = cleanName(name);
+    if (!clean) return { error: '노트북 이름을 입력해 주세요.' };
+    if (Object.keys(store.notebooks).length >= MAX_NOTEBOOKS) return { error: `노트북은 ${MAX_NOTEBOOKS}개까지 만들 수 있어요.` };
+    let parent = null;
+    if (parentId) {
+      parent = store.notebooks[parentId];
+      if (!parent) return { error: '상위 노트북을 찾을 수 없어요.' };
+      if (parent.parentId) return { error: '노트북은 2단계(상위 · 하위)까지 만들 수 있어요.' };
+    }
+    const siblings = Object.values(store.notebooks).filter((b) => (b.parentId || null) === (parent ? parent.id : null));
+    if (siblings.some((b) => b.name.toLowerCase() === clean.toLowerCase())) return { error: `‘${clean}’ 노트북이 이미 있어요.` };
+    const notebook = { id, name: clean, parentId: parent ? parent.id : null, createdAt: now, updatedAt: now };
+    return { store: { ...store, notebooks: { ...store.notebooks, [id]: notebook } }, notebook };
+  }
+
+  /** 이름 바꾸기. @returns {{store} | {error}} */
+  function renameNotebook(store, id, name, now = Date.now()) {
+    const book = store.notebooks[id];
+    if (!book) return { error: '노트북을 찾을 수 없어요.' };
+    const clean = cleanName(name);
+    if (!clean) return { error: '노트북 이름을 입력해 주세요.' };
+    if (clean === book.name) return { store };
+    const clash = Object.values(store.notebooks).some(
+      (b) => b.id !== id && (b.parentId || null) === (book.parentId || null) && b.name.toLowerCase() === clean.toLowerCase()
+    );
+    if (clash) return { error: `‘${clean}’ 노트북이 이미 있어요.` };
+    return { store: { ...store, notebooks: { ...store.notebooks, [id]: { ...book, name: clean, updatedAt: now } } } };
+  }
+
+  /**
+   * 노트북을 지운다(하위 노트북도 함께). 그 안의 노트는 지우지 않고 '노트북 없음'으로 옮긴다.
+   * @returns {{store, removedBooks: number, movedNotes: number}}
+   */
+  function deleteNotebook(store, id, now = Date.now()) {
+    const ids = new Set(familyIds(store, id));
+    if (!ids.size) return { store, removedBooks: 0, movedNotes: 0 };
+    const notebooks = { ...store.notebooks };
+    for (const bookId of ids) delete notebooks[bookId];
+    const notes = { ...store.notes };
+    let movedNotes = 0;
+    for (const note of Object.values(store.notes)) {
+      if (note.notebookId && ids.has(note.notebookId)) {
+        notes[note.id] = { ...note, notebookId: null, updatedAt: now };
+        movedNotes += 1;
+      }
+    }
+    return { store: { ...store, notebooks, notes }, removedBooks: ids.size, movedNotes };
+  }
+
+  // ---------------------------------------------------------------- 노트
+
+  /** 새 노트(빈 텍스트 블록 하나). @returns {{store, note}} */
+  function createNote(store, { title = '', notebookId = null, tags = [], id = Core.createId(), now = Date.now() } = {}) {
+    const note = {
+      id,
+      title: cleanTitle(title),
+      notebookId: notebookId && store.notebooks[notebookId] ? notebookId : null,
+      tags: Core.normalizeTags(tags),
+      pinned: false,
+      blocks: [J.createBlock('text')],
+      createdAt: now,
+      updatedAt: now,
+    };
+    return { store: { ...store, notes: { ...store.notes, [id]: note } }, note };
+  }
+
+  /**
+   * 노트를 고친다. patch: { title, notebookId, tags, pinned, blocks } 중 일부.
+   * 바뀐 것이 없으면 원래 저장소를 그대로 돌려준다.
+   */
+  function updateNote(store, id, patch, now = Date.now()) {
+    const note = store.notes[id];
+    if (!note) return store;
+    const next = { ...note };
+    if ('title' in patch) next.title = cleanTitle(patch.title);
+    if ('notebookId' in patch) next.notebookId = patch.notebookId && store.notebooks[patch.notebookId] ? patch.notebookId : null;
+    if ('tags' in patch) next.tags = Core.normalizeTags(patch.tags);
+    if ('pinned' in patch) next.pinned = patch.pinned === true;
+    if ('blocks' in patch) {
+      const blocks = J.sanitizeBlocks(patch.blocks);
+      next.blocks = blocks.length ? blocks : [J.createBlock('text')];
+    }
+    const same = ['title', 'notebookId', 'pinned'].every((k) => next[k] === note[k]) &&
+      JSON.stringify(next.tags) === JSON.stringify(note.tags) &&
+      JSON.stringify(next.blocks) === JSON.stringify(note.blocks);
+    if (same) return store;
+    next.updatedAt = now;
+    return { ...store, notes: { ...store.notes, [id]: next } };
+  }
+
+  function deleteNote(store, id) {
+    if (!store.notes[id]) return store;
+    const notes = { ...store.notes };
+    delete notes[id];
+    return { ...store, notes };
+  }
+
+  function displayTitle(note) {
+    return (note && note.title) || UNTITLED;
+  }
+
+  /** 본문 첫 줄 요약(빈 줄은 건너뜀). */
+  function summary(note, max = 60) {
+    const block = note.blocks.find((b) => b.type !== 'divider' && b.text.trim() !== '');
+    if (!block) return '';
+    const line = block.text.trim().split('\n')[0];
+    const chars = Array.from(line);
+    return chars.length > max ? chars.slice(0, max).join('') + '…' : line;
+  }
+
+  /** 검색 대상 글: 제목 · 본문 · #태그 · 노트북 이름 */
+  function haystack(store, note) {
+    return [note.title, ...note.blocks.map((b) => b.text), ...note.tags.map((t) => '#' + t), notebookPath(store, note.notebookId)]
+      .join('\n')
+      .normalize('NFC')
+      .toLowerCase();
+  }
+
+  /** filter(전체·고정·노트북 없음·노트북 id)에 드는지. 노트북을 고르면 하위 노트북의 노트도 함께. */
+  function inFilter(store, note, filter) {
+    if (!filter || filter === FILTER_ALL) return true;
+    if (filter === FILTER_PINNED) return note.pinned;
+    if (filter === FILTER_NONE) return !note.notebookId;
+    return familyIds(store, filter).includes(note.notebookId);
+  }
+
+  /**
+   * 목록에 보일 노트: 필터 · 태그 · 검색어(띄어 쓴 키워드는 모두 들어 있어야 함)를 적용하고
+   * 고정한 노트를 위로, 그다음 최근에 고친 순서로.
+   */
+  function listNotes(store, { filter = FILTER_ALL, tag = '', query = '' } = {}) {
+    const terms = Core.parseQuery(query);
+    const tagKey = tag ? tag.toLowerCase() : '';
+    return Object.values(store.notes)
+      .filter((note) => inFilter(store, note, filter))
+      .filter((note) => !tagKey || note.tags.some((t) => t.toLowerCase() === tagKey))
+      .filter((note) => !terms.length || terms.every((term) => haystack(store, note).includes(term)))
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt || a.createdAt - b.createdAt);
+  }
+
+  /** 필터별 노트 수: { all, pinned, none, [notebookId]: 하위 포함 수 } */
+  function counts(store) {
+    const out = { [FILTER_ALL]: 0, [FILTER_PINNED]: 0, [FILTER_NONE]: 0 };
+    const direct = {};
+    for (const note of Object.values(store.notes)) {
+      out[FILTER_ALL] += 1;
+      if (note.pinned) out[FILTER_PINNED] += 1;
+      if (!note.notebookId) out[FILTER_NONE] += 1;
+      else direct[note.notebookId] = (direct[note.notebookId] || 0) + 1;
+    }
+    for (const id of Object.keys(store.notebooks)) {
+      out[id] = familyIds(store, id).reduce((sum, bookId) => sum + (direct[bookId] || 0), 0);
+    }
+    return out;
+  }
+
+  /** 쓰인 태그와 노트 수(많이 쓴 순, 같으면 이름순). */
+  function allTags(store) {
+    const map = new Map();
+    for (const note of Object.values(store.notes)) {
+      for (const tag of note.tags) {
+        const key = tag.toLowerCase();
+        const item = map.get(key) || { tag, count: 0 };
+        item.count += 1;
+        map.set(key, item);
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'ko'));
+  }
+
+  /** 복사용 글: 제목 + 본문 */
+  function noteToText(note) {
+    const body = J.blocksToText(note.blocks);
+    return body ? `${displayTitle(note)}\n\n${body}` : displayTitle(note);
+  }
+
+  global.NotesCore = Object.freeze({
+    VERSION,
+    MAX_TITLE,
+    MAX_NOTEBOOK_NAME,
+    UNTITLED,
+    FILTER_ALL,
+    FILTER_PINNED,
+    FILTER_NONE,
+    emptyStore,
+    sanitizeStore,
+    loadStore,
+    saveStore,
+    notebookTree,
+    familyIds,
+    notebookPath,
+    createNotebook,
+    renameNotebook,
+    deleteNotebook,
+    createNote,
+    updateNote,
+    deleteNote,
+    displayTitle,
+    summary,
+    listNotes,
+    counts,
+    allTags,
+    noteToText,
+  });
+})(globalThis);

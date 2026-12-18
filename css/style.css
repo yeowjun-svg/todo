@@ -2665,23 +2665,31 @@ body[data-view="archive"] .hint {
   }
 }
 
-/* 일기 화면에서는 할 일 전용 요소를 숨기고 가운데를 넓게 쓴다 */
+/* 일기·노트 화면에서는 할 일 전용 요소를 숨기고 가운데를 넓게 쓴다 */
 body[data-view="journal"] .overview,
+body[data-view="notes"] .overview,
 body[data-view="journal"] .page > .search,
+body[data-view="notes"] .page > .search,
 body[data-view="journal"] .page > .search-status,
+body[data-view="notes"] .page > .search-status,
 body[data-view="journal"] .hint,
+body[data-view="notes"] .hint,
 body[data-view="journal"] .memo-panel,
-body[data-view="journal"] .calendar-panel {
+body[data-view="notes"] .memo-panel,
+body[data-view="journal"] .calendar-panel,
+body[data-view="notes"] .calendar-panel {
   display: none;
 }
 
-body[data-view="journal"] .layout {
+body[data-view="journal"] .layout,
+body[data-view="notes"] .layout {
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas: "main";
   max-width: 1120px;
 }
 
-body[data-view="journal"] .layout > .page {
+body[data-view="journal"] .layout > .page,
+body[data-view="notes"] .layout > .page {
   max-width: 1120px;
   padding-bottom: 120px;
 }
@@ -4174,4 +4182,340 @@ body[data-view="report"] .layout > .page {
   font-size: 12px;
   text-align: center;
   font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------------ 일기·노트: 전체 선택 · 복사 */
+
+.jr-page-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin: -6px 0 10px;
+}
+
+.jr-select-hint {
+  margin-right: auto;
+  color: var(--accent);
+  font-size: 13px;
+}
+
+.nt-card {
+  padding: 16px;
+}
+
+/* 보조 도구 버튼(전체 선택 · 복사 · 고정): 테두리만 있는 작은 버튼, 켜지면 파란색 */
+.btn-tool {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--secondary-bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-tool:hover {
+  background: var(--secondary-bg-hover);
+}
+
+.btn-tool[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* 전체 선택: 모든 블록 글을 선택한 것처럼 칠한다 */
+.jr-blocks.is-all-selected .jr-text,
+.jr-blocks.is-all-selected .jr-marker,
+.jr-blocks.is-all-selected .jr-divider {
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.jr-blocks.is-all-selected:focus {
+  outline: none;
+}
+
+/* ------------------------------------------------------------------ 노트 */
+
+.nt-head {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.nt-title {
+  width: 100%;
+  padding: 4px 0;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.nt-title:focus {
+  border-bottom-color: var(--border-strong);
+  outline: none;
+}
+
+.nt-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.nt-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.nt-field select,
+.nt-field input,
+.nt-inline input {
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+
+.nt-tags-field {
+  flex: 1 1 220px;
+}
+
+.nt-tags-field input {
+  flex: 1;
+}
+
+.nt-sub {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.nt-home {
+  padding: 40px 12px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.nt-home p {
+  margin: 0;
+}
+
+.nt-side {
+  display: grid;
+  gap: 16px;
+}
+
+.nt-new {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr); /* 입력칸의 기본 너비 때문에 카드 밖으로 넘치지 않게 */
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.nt-new-label {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.nt-inline {
+  display: flex;
+  gap: 6px;
+}
+
+.nt-inline input {
+  flex: 1;
+  width: 0; /* 남는 너비만큼만 차지 */
+}
+
+.btn-compact {
+  min-height: 36px;
+  padding: 0 14px;
+}
+
+.nt-new-where {
+  margin: 0;
+  color: var(--text-subtle);
+  font-size: 12px;
+}
+
+.nt-list,
+.nt-books {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nt-list {
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.nt-item {
+  display: grid;
+  gap: 1px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.nt-item:hover {
+  background: var(--surface-muted);
+}
+
+.nt-item[aria-current="page"] {
+  background: var(--accent-soft);
+}
+
+.nt-item-title {
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nt-item-text,
+.nt-item-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nt-item-text {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.nt-item-meta {
+  color: var(--text-subtle);
+  font-size: 12px;
+}
+
+.nt-book {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nt-book:hover {
+  background: var(--surface-muted);
+}
+
+.nt-book[aria-current="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.nt-book.is-child {
+  padding-left: 24px;
+}
+
+.nt-book-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nt-count {
+  flex: none;
+  color: var(--text-subtle);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.nt-book-actions {
+  display: flex;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.nt-book-form {
+  margin: 12px 0 0;
+}
+
+.nt-parent select {
+  flex: 1;
+  width: 0;
+}
+
+.nt-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 13px;
+}
+
+.nt-error:empty {
+  display: none;
+}
+
+.nt-tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.nt-tag {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.nt-tag[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* 휴대폰: 노트 목록 화면(열린 노트 없음)에서는 목록을 먼저 보여 준다 */
+@media (max-width: 880px) {
+  .journal.notes-home .nt-side {
+    order: -1;
+  }
+
+  .nt-list {
+    max-height: none;
+  }
+}
+
+.nt-card > .jr-side-title:first-child {
+  margin-top: 0;
 }

@@ -546,7 +546,8 @@
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     const days = backup.journal && backup.journal.entries ? Object.keys(backup.journal.entries).length : 0;
-    backupStatus(`받았어요 — 할 일 ${backup.todos.length}건, 일기 ${days}일`);
+    const noteCount = backup.notes && backup.notes.notes ? Object.keys(backup.notes.notes).length : 0;
+    backupStatus(`받았어요 — 할 일 ${backup.todos.length}건, 일기 ${days}일${noteCount ? `, 노트 ${noteCount}건` : ''}`);
   });
 
   els.backupImport.addEventListener('click', () => {
@@ -563,6 +564,7 @@
       const parsed = B.parseBackup(await file.text(), {
         todos: window.TodoCore && window.TodoCore.sanitizeTodos,
         journal: window.JournalCore && window.JournalCore.sanitizeStore,
+        notes: window.NotesCore && window.NotesCore.sanitizeStore,
       });
       const plan = B.planMerge(readRaws(), parsed.raws);
       if (!plan.total) {

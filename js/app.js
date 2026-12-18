@@ -13,7 +13,7 @@
   const UNDO_TIMEOUT_MS = 6000;
   const UNDO_SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘Z' : 'Ctrl+Z';
   const FILTER_LABELS = { all: '전체', active: '진행 중', completed: '완료', overdue: '기한 지남' };
-  const SECTION_TITLES = { journal: '일기', report: '주간 업무 보고' };
+  const SECTION_TITLES = { journal: '일기', notes: '노트', report: '주간 업무 보고' };
 
   const byId = (id) => document.getElementById(id);
   const els = {
@@ -119,7 +119,7 @@
   let skipFlip = false; // 끌어서 놓을 때는 자체 애니메이션을 쓰므로 FLIP 생략
   let openSwipeLi = null; // 왼쪽으로 밀어 버튼이 열린 항목
   let suppressClick = false; // 스와이프 직후 따라오는 click 무시
-  let sectionView = sectionOfHash(location.hash); // 'journal'(#/journal…) | 'report'(#/report) | null(할 일)
+  let sectionView = sectionOfHash(location.hash); // 'journal'(#/journal…) | 'notes'(#/notes…) | 'report'(#/report) | null(할 일)
   const changeListeners = new Set(); // 할 일 목록이 바뀌면 알림 받을 곳(일기·업무 도구 화면)
 
   // ---------------------------------------------------------------- 상태 · 저장
@@ -175,7 +175,7 @@
   }
 
   function sectionOfHash(hash) {
-    const match = /^#\/(journal|report)(\/|$)/.exec(String(hash || ''));
+    const match = /^#\/(journal|notes|report)(\/|$)/.exec(String(hash || ''));
     return match ? match[1] : null;
   }
 
@@ -240,7 +240,7 @@
       document.body.dataset.view = sectionView || (archiveView ? 'archive' : 'list');
       els.mainCard.hidden = archiveView || sectionView !== null;
       els.archive.hidden = !archiveView;
-      els.journal.hidden = sectionView !== 'journal';
+      els.journal.hidden = sectionView !== 'journal' && sectionView !== 'notes'; // 노트도 일기의 편집기 화면을 함께 쓴다
       els.report.hidden = sectionView !== 'report';
       els.appTitle.textContent = SECTION_TITLES[sectionView] || (archiveView ? '완료한 일' : '할 일');
       for (const tab of els.viewTabs) {

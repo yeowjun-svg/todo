@@ -5,6 +5,9 @@
  *   #/journal              오늘 일기
  *   #/journal/YYYY-MM-DD   그 날의 일기
  *   #/journal/template     새 일기의 양식 고치기
+ *   #/notes                노트 목록(노트북 · 태그 · 검색)
+ *   #/notes/<id>           노트 하나 — 일기와 같은 블록 편집기를 쓰고, 노트는 NotesCore 저장소에 둔다
+ *                          (노트의 할 일 블록은 체크만 되고 할 일 목록과 연결하지 않는다)
  *
  * 할 일 연동(양방향):
  *   할 일 블록에 날짜를 달거나 [할 일로 등록]을 누르면 할 일이 생기고, 그 뒤로는 내용·날짜·체크가 서로 반영된다.
@@ -15,6 +18,7 @@
   'use strict';
 
   const J = window.JournalCore;
+  const N = window.NotesCore;
   const Core = window.TodoCore;
   const App = window.TodoApp;
 
@@ -23,6 +27,10 @@
   const PUSH_MS = 700;
   const TEMPLATE = J.TEMPLATE_KEY;
   const DATE_ROUTE = /^#\/journal\/(\d{4}-\d{2}-\d{2})$/;
+  const NOTES_KEY = 'todo-app/notes/v1';
+  const NOTES_HOME = 'notes:'; // #/notes — 노트 목록만(열린 노트 없음)
+  const NOTE_PREFIX = 'note:'; // 'note:<id>' — 열린 노트
+  const NOTE_META_MS = 300;
 
   const byId = (id) => document.getElementById(id);
   const els = {
@@ -60,6 +68,39 @@
     exportMd: byId('jr-export-md'),
     importBtn: byId('jr-import'),
     importFile: byId('jr-import-file'),
+    pageBar: document.querySelector('#jr-page .jr-page-bar'),
+    pageTools: byId('jr-page-tools'),
+    selectAll: byId('jr-select-all'),
+    selectHint: byId('jr-select-hint'),
+    copy: byId('jr-copy'),
+    side: byId('jr-side'),
+    ntSide: byId('nt-side'),
+    ntHead: byId('nt-head'),
+    ntTitle: byId('nt-title'),
+    ntNotebook: byId('nt-notebook'),
+    ntTags: byId('nt-tags'),
+    ntPin: byId('nt-pin'),
+    ntSub: byId('nt-sub'),
+    ntSaveStatus: byId('nt-save-status'),
+    ntHome: byId('nt-home'),
+    ntHomeText: byId('nt-home-text'),
+    ntNewForm: byId('nt-new-form'),
+    ntNewTitle: byId('nt-new-title'),
+    ntNewWhere: byId('nt-new-where'),
+    ntSearch: byId('nt-search'),
+    ntListTitle: byId('nt-list-title'),
+    ntList: byId('nt-list'),
+    ntListEmpty: byId('nt-list-empty'),
+    ntBooks: byId('nt-books'),
+    ntBookActions: byId('nt-book-actions'),
+    ntBookRename: byId('nt-book-rename'),
+    ntBookDelete: byId('nt-book-delete'),
+    ntBookForm: byId('nt-book-form'),
+    ntBookName: byId('nt-book-name'),
+    ntBookParent: byId('nt-book-parent'),
+    ntBookError: byId('nt-book-error'),
+    ntTagList: byId('nt-tag-list'),
+    ntTagEmpty: byId('nt-tag-empty'),
     slash: byId('jr-slash'),
     blockMenu: byId('jr-block-menu'),
     dialog: byId('mt-dialog'),
@@ -89,7 +130,13 @@
   let plaintextOnly = true; // contenteditable="plaintext-only" 지원 여부(첫 블록을 만들 때 확인)
 
   let store = J.loadStore(storage, KEY);
-  let date = null; // 열린 일기 날짜('YYYY-MM-DD') 또는 TEMPLATE. 다른 화면이면 null
+  let notes = N.loadStore(storage, NOTES_KEY);
+  let noteFilter = N.FILTER_ALL; // 노트 목록 필터: 전체 · 고정 · 노트북 없음 · 노트북 id
+  let noteTag = ''; // 고른 태그(없으면 '')
+  let noteMetaTimer = null;
+  let allSelected = false; // 페이지 전체 선택(Ctrl+A 두 번 · [전체 선택])
+  let pendingCopy = false; // 전체 선택 중 Ctrl+C: copy 이벤트가 안 오면 직접 복사
+  let date = null; // 열린 일기 날짜('YYYY-MM-DD') · TEMPLATE · NOTES_HOME · 'note:<id>'. 다른 화면이면 null
   let blocks = null; // 열린 페이지의 블록(편집용 사본). 일기가 없으면 null
   let linked = new Set(); // 할 일에 마지막으로 반영한 연결 id들
   const dirty = new Set(); // 할 일에 아직 반영하지 않은 블록 id(입력 중)
@@ -112,6 +159,15 @@
 
   function parseRoute(hash) {
     const h = String(hash || '');
+    if (/^#\/notes(\/|$)/.test(h)) {
+      let id = '';
+      try {
+        id = decodeURIComponent(h.slice('#/notes/'.length));
+      } catch {
+        id = '';
+      }
+      return h.startsWith('#/notes/') && id ? NOTE_PREFIX + id : NOTES_HOME;
+    }
     if (!/^#\/journal(\/|$)/.test(h)) return null;
     if (h === '#/journal/' + TEMPLATE) return TEMPLATE;
     const match = DATE_ROUTE.exec(h);
@@ -119,12 +175,30 @@
     return today;
   }
 
+  function isNote(value) {
+    return typeof value === 'string' && value.startsWith(NOTE_PREFIX);
+  }
+
+  /** 노트 화면(목록 또는 노트 하나)인지 */
+  function inNotes(value) {
+    return value === NOTES_HOME || isNote(value);
+  }
+
+  function noteIdOf(value) {
+    return isNote(value) ? value.slice(NOTE_PREFIX.length) : null;
+  }
+
+  function openNote() {
+    const id = noteIdOf(date);
+    return id ? notes.notes[id] || null : null;
+  }
+
   function isDate(value) {
-    return value !== null && value !== TEMPLATE;
+    return value !== null && value !== TEMPLATE && !inNotes(value);
   }
 
   function go(target) {
-    const hash = '#/journal/' + target;
+    const hash = target === NOTES_HOME ? '#/notes' : isNote(target) ? '#/notes/' + encodeURIComponent(noteIdOf(target)) : '#/journal/' + target;
     if (location.hash === hash) onRoute();
     else location.hash = hash;
   }
@@ -142,7 +216,7 @@
       return;
     }
     // '#/journal'만 열었으면 주소에 오늘 날짜를 적어 둔다(뒤로 가기·새로고침에도 같은 날)
-    if (!DATE_ROUTE.test(location.hash) && target !== TEMPLATE) {
+    if (!DATE_ROUTE.test(location.hash) && target !== TEMPLATE && !inNotes(target)) {
       history.replaceState(null, '', '#/journal/' + target);
     }
     if (target !== date) {
@@ -155,10 +229,23 @@
   function open(target) {
     closeSlash();
     closeMenu();
+    clearAllSelected();
     date = target;
     dirty.clear();
     if (target === TEMPLATE) {
       blocks = structuredClone(store.template || J.defaultTemplate());
+    } else if (target === NOTES_HOME) {
+      blocks = null;
+    } else if (isNote(target)) {
+      const note = openNote();
+      if (note) {
+        blocks = structuredClone(note.blocks);
+      } else {
+        // 지워졌거나 없는 노트: 목록으로
+        date = NOTES_HOME;
+        blocks = null;
+        history.replaceState(null, '', '#/notes');
+      }
     } else {
       const entry = store.entries[target];
       blocks = entry ? structuredClone(entry.blocks) : null;
@@ -176,6 +263,13 @@
 
   function setStatus(text) {
     els.saveStatus.textContent = text;
+    els.ntSaveStatus.textContent = text;
+  }
+
+  function saveNotes() {
+    const ok = N.saveStore(storage, NOTES_KEY, notes);
+    els.storageWarning.hidden = ok;
+    return ok;
   }
 
   function persist() {
@@ -183,6 +277,14 @@
     saveTimer = null;
     if (!blocks || date === null) return;
     const now = Date.now();
+    if (isNote(date)) {
+      notes = N.updateNote(notes, noteIdOf(date), { blocks }, now);
+      const ok = saveNotes();
+      setStatus(ok ? '저장됨 · ' + timeFormat.format(new Date(now)) : '저장 실패');
+      renderPage();
+      renderSide();
+      return;
+    }
     if (date === TEMPLATE) {
       store = { ...store, template: blocks.map((b) => J.createBlock(b.type, b.text, { id: b.id })) };
     } else {
@@ -213,6 +315,11 @@
   function flush() {
     if (pushTimer) syncTodos();
     if (saveTimer) persist();
+    if (noteMetaTimer) {
+      clearTimeout(noteMetaTimer);
+      noteMetaTimer = null;
+      saveNotes();
+    }
   }
 
   /**
@@ -456,6 +563,25 @@
 
   function renderPage() {
     const template = date === TEMPLATE;
+    const notesMode = inNotes(date);
+    els.root.classList.toggle('is-notes', notesMode);
+    els.root.classList.toggle('notes-home', date === NOTES_HOME);
+    els.side.hidden = notesMode;
+    els.ntSide.hidden = !notesMode;
+    els.pageBar.hidden = notesMode;
+    els.ntHead.hidden = !isNote(date);
+    els.ntHome.hidden = date !== NOTES_HOME;
+    els.pageTools.hidden = !blocks;
+    if (notesMode) {
+      els.page.hidden = false;
+      els.start.hidden = true;
+      els.blocks.hidden = !blocks;
+      els.foot.hidden = !blocks;
+      els.deleteBtn.hidden = false;
+      els.deleteBtn.textContent = '이 노트 삭제';
+      renderNoteHead();
+      return;
+    }
     els.page.hidden = Boolean(results);
     els.prevDay.hidden = template;
     els.nextDay.hidden = template;
@@ -573,7 +699,7 @@
     if (J.isHeading(block.type)) text.setAttribute('aria-level', block.type.slice(1));
     row.append(text);
 
-    if (block.type === 'todo' && !template) row.append(buildPlan(block));
+    if (block.type === 'todo' && isDate(date)) row.append(buildPlan(block)); // 노트·양식은 할 일과 연결하지 않는다
     return row;
   }
 
@@ -620,6 +746,10 @@
   }
 
   function renderSide() {
+    if (inNotes(date)) {
+      renderNotesSide();
+      return;
+    }
     const monthKey = `${calYear}-${String(calMonth).padStart(2, '0')}`;
     els.calTitle.textContent = `${calYear}년 ${calMonth}월`;
     const days = Core.monthGrid(calYear, calMonth);
@@ -671,6 +801,283 @@
     );
     els.collect.value = names.includes(selected) ? selected : '';
     els.templateLink.toggleAttribute('aria-current', date === TEMPLATE);
+  }
+
+
+  // ---- 노트: 머리(제목·노트북·태그·고정) · 옆 패널(새 노트·검색·목록·노트북·태그)
+
+  const dayFormat = new Intl.DateTimeFormat('ko-KR', { month: 'long', day: 'numeric' });
+
+  function whenText(ms) {
+    if (!ms) return '';
+    const d = new Date(ms);
+    return d.toDateString() === new Date().toDateString() ? timeFormat.format(d) : dayFormat.format(d);
+  }
+
+  /** 노트북 고르기 상자: 노트북 없음 + 상위 · 하위(들여 씀) */
+  function fillNotebookSelect(select, { none, topOnly = false, value = '' }) {
+    const options = [new Option(none, '')];
+    for (const { book, children } of N.notebookTree(notes)) {
+      options.push(new Option(book.name, book.id));
+      if (!topOnly) for (const child of children) options.push(new Option('\u3000└ ' + child.name, child.id));
+    }
+    select.replaceChildren(...options);
+    select.value = value && notes.notebooks[value] ? value : '';
+  }
+
+  function renderNoteHead() {
+    const note = openNote();
+    if (!note) {
+      document.title = '노트';
+      return;
+    }
+    if (document.activeElement !== els.ntTitle) els.ntTitle.value = note.title;
+    fillNotebookSelect(els.ntNotebook, { none: '노트북 없음', value: note.notebookId });
+    if (document.activeElement !== els.ntTags) els.ntTags.value = note.tags.join(', ');
+    els.ntPin.setAttribute('aria-pressed', String(note.pinned));
+    els.ntPin.textContent = note.pinned ? '📌 고정됨' : '고정';
+    const bits = [];
+    const path = N.notebookPath(notes, note.notebookId);
+    if (path) bits.push(path);
+    if (note.updatedAt) bits.push('수정 ' + whenText(note.updatedAt));
+    els.ntSub.textContent = bits.join(' · ');
+    document.title = '노트 · ' + N.displayTitle(note);
+  }
+
+  function filterLabel(filter) {
+    if (filter === N.FILTER_PINNED) return '고정한 노트';
+    if (filter === N.FILTER_NONE) return '노트북 없음';
+    if (filter && filter !== N.FILTER_ALL && notes.notebooks[filter]) return N.notebookPath(notes, filter);
+    return '전체 노트';
+  }
+
+  function bookButton(filter, label, count, depth = 0) {
+    const li = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'nt-book';
+    button.dataset.filter = filter;
+    if (depth) button.classList.add('is-child');
+    if (filter === noteFilter) button.setAttribute('aria-current', 'true');
+    const name = document.createElement('span');
+    name.className = 'nt-book-name';
+    name.textContent = label;
+    const num = document.createElement('span');
+    num.className = 'nt-count';
+    num.textContent = String(count || 0);
+    button.append(name, num);
+    li.append(button);
+    return li;
+  }
+
+  function renderNotesSide() {
+    if (noteFilter !== N.FILTER_ALL && noteFilter !== N.FILTER_PINNED && noteFilter !== N.FILTER_NONE && !notes.notebooks[noteFilter]) {
+      noteFilter = N.FILTER_ALL; // 다른 기기에서 지운 노트북
+    }
+    const counts = N.counts(notes);
+    const items = [
+      bookButton(N.FILTER_ALL, '전체 노트', counts[N.FILTER_ALL]),
+      bookButton(N.FILTER_PINNED, '📌 고정', counts[N.FILTER_PINNED]),
+      bookButton(N.FILTER_NONE, '노트북 없음', counts[N.FILTER_NONE]),
+    ];
+    for (const { book, children } of N.notebookTree(notes)) {
+      items.push(bookButton(book.id, book.name, counts[book.id]));
+      for (const child of children) items.push(bookButton(child.id, child.name, counts[child.id], 1));
+    }
+    els.ntBooks.replaceChildren(...items);
+    const bookSelected = Boolean(notes.notebooks[noteFilter]);
+    els.ntBookActions.hidden = !bookSelected;
+    const parentValue = els.ntBookParent.value;
+    fillNotebookSelect(els.ntBookParent, { none: '최상위 노트북', topOnly: true, value: parentValue });
+
+    els.ntNewWhere.textContent = bookSelected
+      ? `‘${N.notebookPath(notes, noteFilter)}’ 노트북에 만들어요${noteTag ? ` · #${noteTag}` : ''}`
+      : `노트북 없이 만들어요${noteTag ? ` · #${noteTag}` : ''}`;
+
+    const tags = N.allTags(notes);
+    if (noteTag && !tags.some((t) => t.tag.toLowerCase() === noteTag.toLowerCase())) noteTag = '';
+    els.ntTagList.replaceChildren(
+      ...tags.map(({ tag, count }) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'nt-tag';
+        button.dataset.tag = tag;
+        button.setAttribute('aria-pressed', String(tag.toLowerCase() === noteTag.toLowerCase()));
+        button.textContent = `#${tag} ${count}`;
+        return button;
+      })
+    );
+    els.ntTagEmpty.hidden = tags.length > 0;
+
+    const query = els.ntSearch.value.trim();
+    const list = N.listNotes(notes, { filter: noteFilter, tag: noteTag, query });
+    const openId = noteIdOf(date);
+    els.ntListTitle.textContent = `${filterLabel(noteFilter)}${noteTag ? ' · #' + noteTag : ''} (${list.length})`;
+    els.ntList.replaceChildren(
+      ...list.map((note) => {
+        const li = document.createElement('li');
+        const a = document.createElement('a');
+        a.className = 'nt-item';
+        a.href = '#/notes/' + encodeURIComponent(note.id);
+        if (note.id === openId) a.setAttribute('aria-current', 'page');
+        const title = document.createElement('span');
+        title.className = 'nt-item-title';
+        title.textContent = (note.pinned ? '📌 ' : '') + N.displayTitle(note);
+        const text = document.createElement('span');
+        text.className = 'nt-item-text';
+        text.textContent = N.summary(note, 50);
+        const meta = document.createElement('span');
+        meta.className = 'nt-item-meta';
+        meta.textContent = [N.notebookPath(notes, note.notebookId), whenText(note.updatedAt), ...note.tags.map((t) => '#' + t)]
+          .filter(Boolean)
+          .join(' · ');
+        a.append(title);
+        if (text.textContent) a.append(text);
+        a.append(meta);
+        li.append(a);
+        return li;
+      })
+    );
+    els.ntListEmpty.textContent = query || noteTag ? '찾는 노트가 없어요.' : '노트가 없어요. 위에서 새 노트를 만들어 보세요.';
+    els.ntListEmpty.hidden = list.length > 0;
+    const total = counts[N.FILTER_ALL];
+    els.ntHomeText.textContent = total
+      ? `노트 ${total}건 · 목록에서 노트를 고르거나 새로 만들어 보세요.`
+      : '아직 노트가 없어요. 노트 이름을 넣고 [만들기]를 눌러 보세요.';
+  }
+
+  /** 열린 노트의 제목·노트북·태그·고정을 바꾼다(제목은 잠시 모았다가 저장). */
+  function updateOpenNote(patch, { later = false } = {}) {
+    const id = noteIdOf(date);
+    if (!id || !notes.notes[id]) return;
+    const next = N.updateNote(notes, id, patch);
+    if (next === notes) return;
+    notes = next;
+    clearTimeout(noteMetaTimer);
+    if (later) {
+      setStatus('저장 중…');
+      noteMetaTimer = setTimeout(() => {
+        noteMetaTimer = null;
+        setStatus(saveNotes() ? '저장됨 · ' + timeFormat.format(new Date()) : '저장 실패');
+        renderSide();
+      }, NOTE_META_MS);
+    } else {
+      noteMetaTimer = null;
+      setStatus(saveNotes() ? '저장됨 · ' + timeFormat.format(new Date()) : '저장 실패');
+      renderSide();
+    }
+    renderNoteHead();
+  }
+
+  // ---- 전체 선택 · 복사
+
+  /** 복사할 글: 일기는 날짜, 노트는 제목을 맨 위에 */
+  function pageText() {
+    if (!blocks) return '';
+    const body = J.blocksToText(blocks);
+    if (isNote(date)) {
+      const note = openNote();
+      return N.noteToText({ ...(note || { title: '' }), blocks });
+    }
+    if (isDate(date)) return body ? `${Core.formatDateLong(date)}\n\n${body}` : Core.formatDateLong(date);
+    return body;
+  }
+
+  function fallbackCopy(text) {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.append(area);
+    area.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    }
+    area.remove();
+    return ok;
+  }
+
+  async function copyPage() {
+    flush();
+    const text = pageText();
+    if (!text) {
+      setStatus('복사할 내용이 없어요');
+      return;
+    }
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch {
+      ok = fallbackCopy(text);
+    }
+    setStatus(ok ? '복사했어요' : '복사하지 못했어요. 전체 선택 뒤 Ctrl+C를 눌러 보세요.');
+  }
+
+  function selectAllBlocks() {
+    if (!blocks) return;
+    closeSlash();
+    closeMenu();
+    allSelected = true;
+    els.blocks.classList.add('is-all-selected');
+    els.selectHint.hidden = false;
+    els.selectAll.setAttribute('aria-pressed', 'true');
+    window.getSelection()?.removeAllRanges();
+    els.blocks.tabIndex = -1;
+    els.blocks.focus({ preventScroll: true });
+  }
+
+  function clearAllSelected() {
+    if (!allSelected) return;
+    allSelected = false;
+    els.blocks.classList.remove('is-all-selected');
+    els.selectHint.hidden = true;
+    els.selectAll.setAttribute('aria-pressed', 'false');
+  }
+
+  /** 전체 선택 중 키: Ctrl+C 복사(copy 이벤트에서) · Delete 모두 지우기 · Esc 해제 · 그 밖의 키는 해제 */
+  function onAllSelectedKey(event) {
+    const mod = event.ctrlKey || event.metaKey;
+    const key = event.key.toLowerCase();
+    if (['shift', 'control', 'meta', 'alt'].includes(key)) return;
+    if (mod && key === 'a') {
+      event.preventDefault();
+      return;
+    }
+    if (mod && key === 'c') {
+      // 복사는 'copy' 이벤트가 맡는다. 선택이 없어 이벤트가 오지 않는 브라우저면 직접 복사한다
+      pendingCopy = true;
+      setTimeout(() => {
+        if (!pendingCopy) return;
+        pendingCopy = false;
+        copyPage();
+      }, 0);
+      return;
+    }
+    if (mod && key === 'x') {
+      event.preventDefault();
+      copyPage();
+      return;
+    }
+    event.preventDefault();
+    clearAllSelected();
+    if (key === 'backspace' || key === 'delete') {
+      clearPage();
+      return;
+    }
+    if (key === 'escape' && blocks && blocks.length) focusBlock(blocks[0].id, 0);
+  }
+
+  async function clearPage() {
+    if (!blocks) return;
+    const ok = await ask({ title: '페이지 내용을 모두 지울까요?', message: '이 페이지의 블록이 모두 지워져요.', ok: '모두 지우기', danger: true });
+    if (!ok) return;
+    blocks = [J.createBlock('text')];
+    structural({ id: blocks[0].id, offset: 0 });
   }
 
   // ---- 검색 결과 · 모아 보기
@@ -942,6 +1349,7 @@
 
   function onKeydown(event) {
     const target = event.target;
+    if (allSelected) return onAllSelectedKey(event);
     if (target.classList.contains('jr-divider')) return onDividerKey(event);
     if (target.classList.contains('jr-due') && event.key === 'Escape') {
       target.blur();
@@ -960,6 +1368,16 @@
     }
 
     const mod = event.ctrlKey || event.metaKey;
+    if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'a') {
+      // 블록 글이 이미 다 선택됐거나 빈 블록이면 페이지 전체를 선택한다(Ctrl+A 두 번)
+      const length = readText(target).length;
+      const offsets = selectionOffsets(target);
+      if (length === 0 || (offsets && offsets.start === 0 && offsets.end === length)) {
+        event.preventDefault();
+        selectAllBlocks();
+        return;
+      }
+    }
     if (event.key === 'Enter' && mod && block.type === 'todo' && date !== TEMPLATE) {
       event.preventDefault();
       setChecked(index, !block.checked);
@@ -1591,6 +2009,19 @@
   });
 
   els.deleteBtn.addEventListener('click', async () => {
+    if (isNote(date)) {
+      flush();
+      const note = openNote();
+      if (!note) return;
+      const ok = await ask({ title: `‘${N.displayTitle(note)}’ 노트를 삭제할까요?`, message: '되돌릴 수 없어요.', ok: '삭제', danger: true });
+      if (!ok) return;
+      notes = N.deleteNote(notes, note.id);
+      saveNotes();
+      blocks = null;
+      go(NOTES_HOME);
+      setStatus('삭제했어요');
+      return;
+    }
     if (date === TEMPLATE) {
       const ok = await ask({ title: '기본 양식으로 되돌릴까요?', message: '고친 양식은 사라지고 처음 양식(오늘 있었던 일 · 이슈와 내 생각 · 결심 · 계획)으로 돌아가요.', ok: '되돌리기' });
       if (!ok) return;
@@ -1680,12 +2111,162 @@
     }
   });
 
+
+  // ---- 전체 선택 · 복사
+
+  els.selectAll.addEventListener('click', () => (allSelected ? clearAllSelected() : selectAllBlocks()));
+  els.copy.addEventListener('click', () => copyPage());
+  document.addEventListener('copy', (event) => {
+    if (!allSelected || !blocks) return;
+    pendingCopy = false;
+    flush();
+    event.clipboardData.setData('text/plain', pageText());
+    event.preventDefault();
+    setStatus('복사했어요');
+  });
+  document.addEventListener('pointerdown', (event) => {
+    if (allSelected && !event.target.closest('#jr-page-tools')) clearAllSelected();
+  });
+
+  // ---- 노트
+
+  els.ntNewForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    flush();
+    const bookId = notes.notebooks[noteFilter] ? noteFilter : null;
+    const result = N.createNote(notes, { title: els.ntNewTitle.value, notebookId: bookId, tags: noteTag ? [noteTag] : [] });
+    notes = result.store;
+    saveNotes();
+    const named = Boolean(result.note.title);
+    els.ntNewTitle.value = '';
+    go(NOTE_PREFIX + result.note.id);
+    onRoute(); // 주소 바뀜 알림을 기다리지 않고 바로 연다(아래에서 새 노트에 포커스)
+    // 이름을 넣었으면 바로 본문에, 아니면 제목부터
+    if (named && blocks && blocks.length) focusBlock(blocks[0].id, 0);
+    else els.ntTitle.focus();
+    setStatus('노트를 만들었어요');
+  });
+
+  els.ntTitle.addEventListener('input', () => updateOpenNote({ title: els.ntTitle.value }, { later: true }));
+  els.ntTitle.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    event.preventDefault();
+    if (blocks && blocks.length) focusBlock(blocks[0].id, 0);
+  });
+  els.ntNotebook.addEventListener('change', () => updateOpenNote({ notebookId: els.ntNotebook.value || null }));
+  const commitTags = () => updateOpenNote({ tags: els.ntTags.value });
+  els.ntTags.addEventListener('change', commitTags);
+  els.ntTags.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault();
+      commitTags();
+      els.ntTags.value = openNote() ? openNote().tags.join(', ') : '';
+    }
+  });
+  els.ntPin.addEventListener('click', () => {
+    const note = openNote();
+    if (note) updateOpenNote({ pinned: !note.pinned });
+  });
+
+  els.ntSearch.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(renderNotesSide, 120);
+  });
+  els.ntSearch.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || event.isComposing) return;
+    event.preventDefault();
+    els.ntSearch.value = '';
+    renderNotesSide();
+  });
+
+  els.ntBooks.addEventListener('click', (event) => {
+    const button = event.target.closest('.nt-book');
+    if (!button) return;
+    noteFilter = button.dataset.filter;
+    els.ntBookError.textContent = '';
+    renderNotesSide();
+  });
+  els.ntTagList.addEventListener('click', (event) => {
+    const button = event.target.closest('.nt-tag');
+    if (!button) return;
+    noteTag = noteTag.toLowerCase() === button.dataset.tag.toLowerCase() ? '' : button.dataset.tag;
+    renderNotesSide();
+  });
+
+  els.ntBookForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const result = N.createNotebook(notes, els.ntBookName.value, els.ntBookParent.value || null);
+    if (result.error) {
+      els.ntBookError.textContent = result.error;
+      return;
+    }
+    notes = result.store;
+    saveNotes();
+    els.ntBookName.value = '';
+    els.ntBookError.textContent = '';
+    noteFilter = result.notebook.id;
+    renderNotesSide();
+    if (isNote(date)) renderNoteHead();
+    setStatus(`‘${result.notebook.name}’ 노트북을 만들었어요`);
+  });
+
+  els.ntBookRename.addEventListener('click', () => {
+    const book = notes.notebooks[noteFilter];
+    if (!book) return;
+    const name = window.prompt('노트북의 새 이름', book.name);
+    if (name === null) return;
+    const result = N.renameNotebook(notes, book.id, name);
+    if (result.error) {
+      els.ntBookError.textContent = result.error;
+      return;
+    }
+    notes = result.store;
+    saveNotes();
+    els.ntBookError.textContent = '';
+    renderNotesSide();
+    if (isNote(date)) renderNoteHead();
+  });
+
+  els.ntBookDelete.addEventListener('click', async () => {
+    const book = notes.notebooks[noteFilter];
+    if (!book) return;
+    flush();
+    const ids = N.familyIds(notes, book.id);
+    const inside = Object.values(notes.notes).filter((n) => ids.includes(n.notebookId)).length;
+    const items = [];
+    if (ids.length > 1) items.push(`하위 노트북 ${ids.length - 1}개도 함께 지워져요`);
+    if (inside) items.push(`안에 있던 노트 ${inside}건은 지우지 않고 ‘노트북 없음’으로 옮겨요`);
+    const ok = await ask({ title: `‘${book.name}’ 노트북을 삭제할까요?`, items, ok: '삭제', danger: true });
+    if (!ok) return;
+    notes = N.deleteNotebook(notes, book.id).store;
+    saveNotes();
+    noteFilter = N.FILTER_ALL;
+    renderNotesSide();
+    if (isNote(date)) renderNoteHead();
+    setStatus('노트북을 삭제했어요');
+  });
+
   App.onChange(onTodosChange);
 
   window.addEventListener('hashchange', onRoute);
   window.addEventListener('pagehide', flush);
   window.addEventListener('storage', (event) => {
-    if (event.storageArea !== storage || (event.key !== null && event.key !== KEY)) return;
+    if (event.storageArea !== storage) return;
+    if (event.key === null || event.key === NOTES_KEY) {
+      // 다른 탭·동기화에서 노트가 바뀜: 편집 중인 노트가 아니면 다시 연다
+      notes = N.loadStore(storage, NOTES_KEY);
+      if (inNotes(date)) {
+        const editing = els.blocks.contains(document.activeElement) || document.activeElement === els.ntTitle || document.activeElement === els.ntTags;
+        if (!editing || !openNote()) {
+          const current = date;
+          date = null;
+          open(current);
+        } else {
+          renderSide();
+        }
+      }
+    }
+    if (event.key !== null && event.key !== KEY) return;
     store = J.loadStore(storage, KEY);
     // 이 탭에서 편집 중이 아니면 다른 탭의 내용을 그대로 보여 준다
     if (date !== null && !els.blocks.contains(document.activeElement)) {

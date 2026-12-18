@@ -1,0 +1,252 @@
+/* NotesCore · 복사용 글(blocksToText) · 노트 동기화/백업 단위 테스트 — tests/notes.html을 브라우저로 열면 실행된다. */
+(function () {
+  'use strict';
+
+  const N = window.NotesCore;
+  const J = window.JournalCore;
+  const S = window.SyncCore;
+  const B = window.BackupCore;
+  const results = [];
+
+  function test(name, fn) {
+    try {
+      fn();
+      results.push({ name, ok: true });
+    } catch (error) {
+      results.push({ name, ok: false, message: error.message });
+    }
+  }
+
+  function assertEqual(actual, expected, label = '') {
+    const a = JSON.stringify(actual);
+    const e = JSON.stringify(expected);
+    if (a !== e) throw new Error(`${label ? label + ': ' : ''}expected ${e}, got ${a}`);
+  }
+
+  function assert(condition, label) {
+    if (!condition) throw new Error(label || 'assertion failed');
+  }
+
+  let clock = 1000;
+  const tick = () => (clock += 1000);
+  let seq = 0;
+  const nextId = () => 'id' + (seq += 1);
+
+  function book(store, name, parentId = null) {
+    const result = N.createNotebook(store, name, parentId, { id: nextId(), now: tick() });
+    if (result.error) throw new Error(result.error);
+    return result;
+  }
+
+  function note(store, title, extra = {}) {
+    return N.createNote(store, { title, id: nextId(), now: tick(), ...extra });
+  }
+
+  // ---------------------------------------------------------------- 복사용 글
+
+  test('blocksToText: 목록 표시를 살리고 블록 사이를 띄운다', () => {
+    const blocks = [
+      J.createBlock('h2', '회의'),
+      J.createBlock('bullet', '가\n나'),
+      J.createBlock('bullet', '다'),
+      J.createBlock('todo', '확인', { checked: true }),
+      J.createBlock('number', '하나'),
+      J.createBlock('number', '둘'),
+      J.createBlock('quote', '인용'),
+      J.createBlock('divider'),
+      J.createBlock('text', '본문'),
+      J.createBlock('text', ''),
+    ];
+    assertEqual(J.blocksToText(blocks), '회의\n\n• 가\n  나\n• 다\n☑ 확인\n1. 하나\n2. 둘\n\n│ 인용\n\n────────\n\n본문');
+  });
+
+  test('blocksToText: 빈 페이지는 빈 글', () => {
+    assertEqual(J.blocksToText([J.createBlock('text', '')]), '');
+    assertEqual(J.blocksToText([]), '');
+  });
+
+  // ---------------------------------------------------------------- 노트북
+
+  test('노트북: 이름 넣어 만들기 · 2단계까지 · 같은 자리 같은 이름 막기', () => {
+    let store = N.emptyStore();
+    const top = book(store, '  고객사  ');
+    store = top.store;
+    assertEqual(top.notebook.name, '고객사', '앞뒤 공백 정리');
+    const child = book(store, 'A사', top.notebook.id);
+    store = child.store;
+    assertEqual(N.notebookPath(store, child.notebook.id), '고객사 / A사');
+    assert(N.createNotebook(store, '', null).error, '빈 이름');
+    assert(N.createNotebook(store, '고객사', null).error.includes('이미'), '같은 이름');
+    assert(!N.createNotebook(store, '고객사', top.notebook.id).error, '다른 자리면 같은 이름 가능');
+    assert(N.createNotebook(store, '3단계', child.notebook.id).error.includes('2단계'), '3단계 막기');
+    assertEqual(N.notebookTree(store).map((t) => [t.book.name, t.children.map((c) => c.name)]), [['고객사', ['A사']]]);
+  });
+
+  test('노트북 이름 바꾸기', () => {
+    let store = book(N.emptyStore(), '협력사').store;
+    const id = Object.keys(store.notebooks)[0];
+    store = book(store, '회의').store;
+    assert(N.renameNotebook(store, id, '회의').error, '겹치는 이름');
+    store = N.renameNotebook(store, id, '협력사 품질').store;
+    assertEqual(store.notebooks[id].name, '협력사 품질');
+  });
+
+  test('노트북 삭제: 하위도 지우고 노트는 노트북 없음으로 옮긴다', () => {
+    let store = N.emptyStore();
+    const top = book(store, '고객사');
+    store = top.store;
+    const child = book(store, 'A사', top.notebook.id);
+    store = child.store;
+    const a = note(store, '노트1', { notebookId: child.notebook.id });
+    store = a.store;
+    const b = note(store, '노트2', { notebookId: top.notebook.id });
+    store = b.store;
+    const result = N.deleteNotebook(store, top.notebook.id, tick());
+    assertEqual([result.removedBooks, result.movedNotes], [2, 2]);
+    assertEqual(Object.keys(result.store.notebooks), []);
+    assertEqual(Object.keys(result.store.notes).length, 2, '노트는 그대로');
+    assert(Object.values(result.store.notes).every((n) => n.notebookId === null), '노트북 없음');
+  });
+
+  // ---------------------------------------------------------------- 노트
+
+  test('노트 만들기: 이름 · 노트북 · 태그 · 빈 본문 블록 하나', () => {
+    let store = book(N.emptyStore(), '회의').store;
+    const bookId = Object.keys(store.notebooks)[0];
+    const made = note(store, '  12월 품질회의 ', { notebookId: bookId, tags: '#회의, 품질 #회의' });
+    assertEqual(made.note.title, '12월 품질회의');
+    assertEqual(made.note.notebookId, bookId);
+    assertEqual(made.note.tags, ['회의', '품질']);
+    assertEqual(made.note.blocks.length, 1);
+    assertEqual(N.displayTitle(note(N.emptyStore(), '').note), '제목 없음');
+    assertEqual(note(N.emptyStore(), 'x', { notebookId: '없는노트북' }).note.notebookId, null, '없는 노트북');
+  });
+
+  test('노트 고치기: 바뀐 것만 반영하고 시각을 바꾼다', () => {
+    let store = note(N.emptyStore(), '제목').store;
+    const id = Object.keys(store.notes)[0];
+    assert(N.updateNote(store, id, { title: '제목' }, tick()) === store, '같으면 그대로');
+    store = N.updateNote(store, id, { title: '새 제목', pinned: true, tags: ['A'], blocks: [J.createBlock('text', '본문')] }, 9999);
+    const n = store.notes[id];
+    assertEqual([n.title, n.pinned, n.tags, n.blocks[0].text, n.updatedAt], ['새 제목', true, ['A'], '본문', 9999]);
+    store = N.updateNote(store, id, { blocks: [] }, tick());
+    assertEqual(store.notes[id].blocks.length, 1, '본문은 최소 한 블록');
+    assert(N.deleteNote(store, id).notes[id] === undefined, '삭제');
+  });
+
+  test('목록: 고정 먼저 · 최근 수정순 · 필터(노트북은 하위 포함) · 태그 · 검색', () => {
+    let store = N.emptyStore();
+    const top = book(store, '고객사');
+    store = top.store;
+    const child = book(store, 'A사', top.notebook.id);
+    store = child.store;
+    const n1 = note(store, '첫 노트', { notebookId: child.notebook.id, tags: ['부적합'] });
+    store = n1.store;
+    const n2 = note(store, '둘째 노트', { notebookId: top.notebook.id });
+    store = n2.store;
+    const n3 = note(store, '셋째 노트');
+    store = n3.store;
+    store = N.updateNote(store, n1.note.id, { pinned: true, blocks: [J.createBlock('text', '도금 불량 회의')] }, tick());
+    const titles = (opts) => N.listNotes(store, opts).map((n) => n.title);
+    assertEqual(titles(), ['첫 노트', '셋째 노트', '둘째 노트'], '고정 먼저, 최근순');
+    assertEqual(titles({ filter: top.notebook.id }), ['첫 노트', '둘째 노트'], '하위 노트북 포함');
+    assertEqual(titles({ filter: child.notebook.id }), ['첫 노트']);
+    assertEqual(titles({ filter: N.FILTER_NONE }), ['셋째 노트']);
+    assertEqual(titles({ filter: N.FILTER_PINNED }), ['첫 노트']);
+    assertEqual(titles({ tag: '부적합' }), ['첫 노트']);
+    assertEqual(titles({ query: '도금 회의' }), ['첫 노트'], '본문 AND 검색');
+    assertEqual(titles({ query: 'a사' }), ['첫 노트'], '노트북 이름도 검색');
+    assertEqual(titles({ query: '없는말' }), []);
+    const c = N.counts(store);
+    assertEqual([c.all, c.pinned, c.none, c[top.notebook.id], c[child.notebook.id]], [3, 1, 1, 2, 1]);
+    assertEqual(N.allTags(store), [{ tag: '부적합', count: 1 }]);
+  });
+
+  test('노트 복사용 글: 제목 + 본문', () => {
+    let made = note(N.emptyStore(), '회의 메모');
+    const n = { ...made.note, blocks: [J.createBlock('bullet', '안건 1'), J.createBlock('bullet', '안건 2')] };
+    assertEqual(N.noteToText(n), '회의 메모\n\n• 안건 1\n• 안건 2');
+    assertEqual(N.noteToText(made.note), '회의 메모', '빈 본문');
+  });
+
+  test('저장소 정리: 깨진 값 · 3단계 노트북 · 없는 노트북을 가리키는 노트', () => {
+    const store = N.sanitizeStore({
+      notebooks: {
+        a: { name: '상위' },
+        b: { name: '하위', parentId: 'a' },
+        c: { name: '손자', parentId: 'b' },
+        d: { name: '' },
+      },
+      notes: {
+        n1: { title: '노트', notebookId: 'zzz', blocks: 'x', tags: '#a' },
+        n2: null,
+      },
+    });
+    assertEqual(Object.keys(store.notebooks).sort(), ['a', 'b', 'c']);
+    assertEqual(store.notebooks.c.parentId, null, '3단계는 최상위로');
+    assertEqual(store.notes.n1.notebookId, null);
+    assertEqual(store.notes.n1.blocks.length, 1);
+    assertEqual(store.notes.n1.tags, ['a']);
+    assertEqual(Object.keys(store.notes), ['n1']);
+    assertEqual(N.sanitizeStore('깨짐'), N.emptyStore());
+  });
+
+  // ---------------------------------------------------------------- 동기화 · 백업
+
+  test('동기화: 노트·노트북이 항목 하나씩 오가고 반영된다', () => {
+    let store = book(N.emptyStore(), '회의').store;
+    const bookId = Object.keys(store.notebooks)[0];
+    store = note(store, '메모', { notebookId: bookId }).store;
+    const noteId = Object.keys(store.notes)[0];
+    const raws = { todos: '[]', meetings: '[]', journal: null, notes: JSON.stringify(store) };
+    const items = S.itemsFromRaws(raws);
+    assert(items.has('note:' + noteId) && items.has('notebook:' + bookId), '항목으로 나뉨');
+    const empty = { todos: '[]', meetings: '[]', journal: null, notes: null };
+    const applied = S.applyChanges(empty, [
+      { key: 'notebook:' + bookId, data: items.get('notebook:' + bookId) },
+      { key: 'note:' + noteId, data: items.get('note:' + noteId) },
+    ]);
+    assertEqual(applied.changed, ['notes']);
+    const back = N.sanitizeStore(JSON.parse(applied.raws.notes));
+    assertEqual(back.notes[noteId].title, '메모');
+    assertEqual(back.notes[noteId].notebookId, bookId);
+    const removed = S.applyChanges(applied.raws, [{ key: 'note:' + noteId, data: null }]);
+    assertEqual(Object.keys(JSON.parse(removed.raws.notes).notes), [], '지움');
+  });
+
+  test('한꺼번에 지우기 확인: 노트도 센다', () => {
+    const base = { 'note:a': 'h', 'note:b': 'h', 'notebook:x': 'h' };
+    const found = S.massDeletion(base, [{ key: 'note:a', data: null }, { key: 'note:b', data: null }, { key: 'notebook:x', data: null }]);
+    assert(found.risky, '전부 지움');
+    assertEqual(S.deletionText(found.counts), '노트 2건 · 노트북 1개');
+  });
+
+  test('전체 백업: 노트가 담기고, 노트 없는 예전 백업도 읽힌다', () => {
+    const store = note(N.emptyStore(), '백업 노트').store;
+    const raws = { todos: '[]', meetings: '[]', journal: null, notes: JSON.stringify(store) };
+    const backup = B.buildBackup(raws, 0);
+    assertEqual(Object.values(backup.notes.notes)[0].title, '백업 노트');
+    const parsed = B.parseBackup(JSON.stringify(backup), { notes: N.sanitizeStore });
+    const plan = B.planMerge({ todos: '[]', meetings: '[]', journal: null, notes: null }, parsed.raws);
+    assertEqual(plan.counts.notes, { added: 1, replaced: 0 });
+    assert(B.describe(plan.counts).includes('노트: 1건 추가'), '설명');
+    const old = B.parseBackup(JSON.stringify({ app: 'todo-app', version: 1, todos: [], meetings: [], journal: null }));
+    assertEqual(old.raws.notes, null, '예전 백업');
+  });
+
+  // ---------------------------------------------------------------- 결과 표시
+
+  const failed = results.filter((r) => !r.ok);
+  const summaryEl = document.getElementById('summary');
+  summaryEl.textContent = failed.length
+    ? `실패 ${failed.length}건 / 전체 ${results.length}건`
+    : `모두 통과 (${results.length}건)`;
+  summaryEl.dataset.status = failed.length ? 'fail' : 'pass';
+  const list = document.getElementById('results');
+  for (const r of results) {
+    const li = document.createElement('li');
+    li.className = r.ok ? 'pass' : 'fail';
+    li.textContent = (r.ok ? '✓ ' : '✗ ') + r.name + (r.ok ? '' : ' — ' + r.message);
+    list.append(li);
+  }
+})();
