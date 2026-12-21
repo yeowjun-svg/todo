@@ -143,6 +143,7 @@ tests/index.html    todo-core 단위 테스트 (브라우저로 열면 실행)
 tests/journal.html  journal-core 단위 테스트
 tests/sync.html     sync-core · backup-core 단위 테스트
 tests/notes.html    notes-core · 복사용 글 · 노트 동기화/백업 단위 테스트
+tests/upnote.html   업노트 연동 시험 페이지(업노트 링크 지원 범위를 실제 기기에서 확인, 앱 데이터와 무관)
 tests/work.html     work-core · 일기 덧붙이기 · 주간보고 Word 단위 테스트
 ```
 
