@@ -20,6 +20,7 @@
 
   const J = window.JournalCore;
   const N = window.NotesCore;
+  const U = window.UpnoteCore;
   const Core = window.TodoCore;
   const App = window.TodoApp;
 
@@ -80,6 +81,23 @@
     linkedList: byId('jr-linked-list'),
     toNote: byId('jr-to-note'),
     ntJournalDate: byId('nt-journal-date'),
+    upSend: byId('up-send'),
+    upOpen: byId('up-open'),
+    upLinkBtn: byId('up-link-btn'),
+    upStatus: byId('up-status'),
+    upLinkForm: byId('up-link-form'),
+    upLinkInput: byId('up-link-input'),
+    upLinkCancel: byId('up-link-cancel'),
+    upUnlink: byId('up-unlink'),
+    upLinkError: byId('up-link-error'),
+    upDialog: byId('up-dialog'),
+    upForm: byId('up-form'),
+    upDate: byId('up-date'),
+    upNotebook: byId('up-notebook'),
+    upFormat: byId('up-format'),
+    upTitle: byId('up-title'),
+    upResend: byId('up-resend'),
+    upLong: byId('up-long'),
     ntJournalLink: byId('nt-journal-link'),
     pageTools: byId('jr-page-tools'),
     selectAll: byId('jr-select-all'),
@@ -866,6 +884,7 @@
       els.ntJournalLink.href = '#/journal/' + note.journalDate;
       els.ntJournalLink.textContent = `${Core.formatDateLong(note.journalDate)} 일기 열기 ↗`;
     }
+    renderUpnote(note);
     els.ntPin.setAttribute('aria-pressed', String(note.pinned));
     els.ntPin.textContent = note.pinned ? '📌 고정됨' : '고정';
     const bits = [];
@@ -1030,6 +1049,139 @@
       renderSide();
     }
     renderNoteHead();
+  }
+
+
+  // ---- 업노트: 보내기 · 연결
+
+  function loadUpnoteSettings() {
+    try {
+      return U.cleanSettings(JSON.parse(storage.getItem(U.SETTINGS_KEY) || 'null'));
+    } catch {
+      return U.cleanSettings(null);
+    }
+  }
+
+  function saveUpnoteSettings(value) {
+    try {
+      storage.setItem(U.SETTINGS_KEY, JSON.stringify(U.cleanSettings(value)));
+    } catch {
+      /* 저장 못 해도 이번 보내기는 그대로 */
+    }
+  }
+
+  function renderUpnote(note) {
+    const linked = Boolean(note.upnoteId);
+    els.upOpen.hidden = !linked;
+    if (linked) els.upOpen.href = U.openUrl(note.upnoteId);
+    els.upSend.textContent = note.upnoteSentAt ? '업노트로 다시 보내기' : '업노트로 보내기';
+    els.upLinkBtn.textContent = linked ? '업노트 연결 바꾸기' : '업노트 링크 연결';
+    els.upUnlink.hidden = !linked;
+    const bits = [];
+    if (note.upnoteSentAt) bits.push('업노트로 보냄 · ' + whenText(note.upnoteSentAt));
+    if (linked) bits.push('🔗 연결됨');
+    else if (note.upnoteSentAt) bits.push('연결 대기(업노트에서 돌아오면 연결돼요)');
+    els.upStatus.textContent = bits.join(' · ');
+  }
+
+  /** 보내기 창의 제목 미리 보기 · 긴 노트 안내 */
+  function previewSend() {
+    const note = openNote();
+    if (!note) return null;
+    const plan = U.buildSend({ ...note, blocks: blocks || note.blocks }, {
+      date: els.upDate.value,
+      notebook: els.upNotebook.value.trim(),
+      titleFormat: els.upFormat.value,
+      appUrl: location.href,
+    });
+    els.upTitle.textContent = plan.title;
+    els.upLong.hidden = !plan.clipboard;
+    return plan;
+  }
+
+  function openSendDialog() {
+    flush();
+    const note = openNote();
+    if (!note) return;
+    const settings = loadUpnoteSettings();
+    els.upDate.value = U.sendDate(note, today);
+    els.upNotebook.value = settings.notebook;
+    els.upFormat.value = settings.titleFormat;
+    els.upResend.hidden = !note.upnoteSentAt;
+    if (note.upnoteSentAt) {
+      els.upResend.textContent = `${whenText(note.upnoteSentAt)}에 이미 보냈어요. 다시 보내면 업노트에 새 노트가 하나 더 생겨요(업노트는 기존 노트를 고칠 수 없어요).`;
+    }
+    previewSend();
+    els.upDialog.showModal();
+    els.upDate.focus();
+  }
+
+  async function sendToUpnote() {
+    const note = openNote();
+    if (!note) return;
+    const notebook = els.upNotebook.value.trim();
+    saveUpnoteSettings({ notebook, titleFormat: els.upFormat.value });
+    const plan = previewSend();
+    if (!plan) return;
+    if (plan.clipboard) {
+      // 업노트가 열리면 이 창이 포커스를 잃어 복사할 수 없으니 먼저 복사한다
+      let copied = false;
+      try {
+        await navigator.clipboard.writeText(plan.clipboard);
+        copied = true;
+      } catch {
+        copied = fallbackCopy(plan.clipboard);
+      }
+      if (!copied) {
+        setStatus('본문을 복사하지 못했어요. [복사]로 복사한 뒤 다시 보내 주세요.');
+        return;
+      }
+    }
+    updateOpenNote({ upnoteSentAt: Date.now() });
+    setStatus(plan.clipboard ? '업노트를 여는 중 · 본문은 클립보드에 있어요' : '업노트를 여는 중이에요');
+    openExternal(plan.url);
+  }
+
+  /** 업노트 같은 앱 주소를 연다(링크를 눌러 여는 것과 같게) */
+  function openExternal(url) {
+    const a = document.createElement('a');
+    a.href = url;
+    a.hidden = true;
+    document.body.append(a);
+    a.click();
+    a.remove();
+  }
+
+  function closeLinkForm() {
+    els.upLinkForm.hidden = true;
+    els.upLinkError.textContent = '';
+    els.upLinkInput.value = '';
+  }
+
+  /**
+   * 업노트가 노트를 만든 뒤 x-success로 돌아왔을 때(?upnote-return=<노트 id>&noteId=<업노트 id>):
+   * 연결을 저장하고 주소를 정리해 그 노트를 연다. 연결했으면 true.
+   */
+  function handleUpnoteReturn() {
+    const back = U.parseReturn(location.search);
+    if (!back) return false;
+    let message = '업노트에서 노트를 만들지 않았어요.';
+    const note = notes.notes[back.noteId];
+    if (note && back.upnoteId) {
+      notes = N.updateNote(notes, note.id, { upnoteId: back.upnoteId, upnoteSentAt: note.upnoteSentAt || Date.now() });
+      saveNotes();
+      message = '업노트 노트와 연결했어요';
+    } else if (!note) {
+      message = '연결할 노트를 찾지 못했어요(지워졌을 수 있어요).';
+    }
+    try {
+      sessionStorage.setItem('todo-app/upnote-message', message);
+    } catch {
+      /* 무시 */
+    }
+    const path = location.pathname + (note ? '#/notes/' + encodeURIComponent(note.id) : '#/notes');
+    location.replace(path); // 주소의 ?upnote-return…을 지우고 다시 연다
+    return true;
   }
 
   // ---- 전체 선택 · 복사
@@ -2434,6 +2586,43 @@
 
   els.ntJournalDate.addEventListener('change', () => updateOpenNote({ journalDate: els.ntJournalDate.value || null }));
 
+
+  // ---- 업노트
+
+  els.upSend.addEventListener('click', openSendDialog);
+  for (const input of [els.upDate, els.upNotebook, els.upFormat]) input.addEventListener('input', previewSend);
+  els.upForm.addEventListener('submit', (event) => {
+    if (event.submitter && event.submitter.value !== 'send') return; // 취소
+    event.preventDefault();
+    if (!els.upDate.value || !els.upNotebook.value.trim()) {
+      (els.upDate.value ? els.upNotebook : els.upDate).focus();
+      return;
+    }
+    els.upDialog.close();
+    sendToUpnote();
+  });
+  els.upLinkBtn.addEventListener('click', () => {
+    els.upLinkForm.hidden = !els.upLinkForm.hidden;
+    if (!els.upLinkForm.hidden) els.upLinkInput.focus();
+  });
+  els.upLinkCancel.addEventListener('click', closeLinkForm);
+  els.upLinkForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const id = U.parseLink(els.upLinkInput.value);
+    if (!id) {
+      els.upLinkError.textContent = '업노트에서 ‘링크 복사’한 주소(upnote://…noteId=…)를 붙여 넣어 주세요.';
+      return;
+    }
+    updateOpenNote({ upnoteId: id });
+    closeLinkForm();
+    setStatus('업노트 노트와 연결했어요');
+  });
+  els.upUnlink.addEventListener('click', () => {
+    updateOpenNote({ upnoteId: null });
+    closeLinkForm();
+    setStatus('업노트 연결을 끊었어요');
+  });
+
   App.onChange(onTodosChange);
 
   window.addEventListener('hashchange', onRoute);
@@ -2519,5 +2708,15 @@
   if (!storage) els.storageWarning.hidden = false;
   buildCalendar();
   onTodosChange(App.getTodos()); // 할 일 쪽에서 바뀐 것(다른 버전에서 지운 할 일 등)을 먼저 반영
+  if (handleUpnoteReturn()) return; // 업노트에서 돌아옴: 연결 저장 후 주소를 정리해 다시 연다
   onRoute();
+  try {
+    const message = sessionStorage.getItem('todo-app/upnote-message');
+    if (message) {
+      sessionStorage.removeItem('todo-app/upnote-message');
+      setStatus(message);
+    }
+  } catch {
+    /* 무시 */
+  }
 })();

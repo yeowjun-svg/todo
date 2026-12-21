@@ -4609,3 +4609,53 @@ body[data-view="report"] .layout > .page {
   padding-left: 0;
   text-decoration: none;
 }
+
+/* ------------------------------------------------------------------ 노트 ↔ 업노트 */
+
+.up-row {
+  align-items: center;
+}
+
+.up-open {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.up-status {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.up-link-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  max-width: 560px;
+}
+
+.up-fields {
+  display: grid;
+  gap: 10px;
+  margin: 4px 0 12px;
+}
+
+.up-fields .nt-field {
+  display: grid;
+  grid-template-columns: 70px minmax(0, 1fr);
+}
+
+.up-help {
+  margin: 0 0 8px;
+  color: var(--text-subtle);
+  font-size: 12px;
+}
+
+.up-warn {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 13px;
+}
