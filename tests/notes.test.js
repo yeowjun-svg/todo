@@ -299,6 +299,71 @@
     ].sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'ko')));
   });
 
+  // ---------------------------------------------------------------- 업노트 보내기 · 연결
+
+  const UP = window.UpnoteCore;
+  const APP = 'https://yeowjun-svg.github.io/todo/index.html#/notes/n1';
+  const parseUpnote = (url) => new URL(url.replace('upnote://', 'http://upnote.test/'));
+
+  test('업노트: 날짜는 관련 일기, 없으면 오늘 · 제목 형식 채우기', () => {
+    assertEqual(UP.sendDate({ journalDate: '2026-12-17' }, '2026-12-21'), '2026-12-17');
+    assertEqual(UP.sendDate({ journalDate: null }, '2026-12-21'), '2026-12-21');
+    assertEqual(UP.formatTitle('{날짜} ({요일}) 일간회의', '2026-12-21'), '2026-12-21 (월) 일간회의');
+    assertEqual(UP.formatTitle('{요일}요일 회의 {날짜}', '2026-12-20'), '일요일 회의 2026-12-20');
+    assertEqual(UP.cleanSettings(null), { notebook: '장비사업부 일간회의', titleFormat: '{날짜} ({요일}) 일간회의' });
+    assertEqual(UP.cleanSettings({ notebook: '  품질회의 ', titleFormat: '' }).notebook, '품질회의');
+  });
+
+  test('업노트: 보내기 주소 — 노트북 · 날짜 제목 · 마크다운 본문 + #태그 · 돌아올 주소', () => {
+    const n = { id: 'n1', tags: ['부적합', '고객사'], blocks: [J.createBlock('h1', '안건'), J.createBlock('todo', '샘플 재측정', { checked: true }), J.createBlock('text', '')] };
+    const plan = UP.buildSend(n, { date: '2026-12-21', notebook: '장비사업부 일간회의', titleFormat: '{날짜} ({요일}) 일간회의', appUrl: APP });
+    const q = parseUpnote(plan.url);
+    assert(plan.url.startsWith('upnote://x-callback-url/note/new?'), '새 노트 주소');
+    assertEqual(q.searchParams.get('title'), '2026-12-21 (월) 일간회의');
+    assertEqual(q.searchParams.get('notebook'), '장비사업부 일간회의');
+    assertEqual(q.searchParams.get('markdown'), 'true');
+    assertEqual(q.searchParams.get('text'), '## 안건\n\n- [x] 샘플 재측정\n\n#부적합 #고객사', '본문');
+    assertEqual(q.searchParams.get('x-success'), 'https://yeowjun-svg.github.io/todo/index.html?upnote-return=n1');
+    assertEqual(q.searchParams.get('x-cancel'), 'https://yeowjun-svg.github.io/todo/index.html?upnote-return=n1&upnote-result=cancel');
+    assertEqual(plan.clipboard, null, '짧으면 클립보드 없음');
+  });
+
+  test('업노트: 주소가 길면 본문은 클립보드로, 업노트에는 붙여넣기 안내', () => {
+    const long = Array.from({ length: 120 }, (_, i) => J.createBlock('bullet', `${i}번째 회의 내용입니다 도금 두께 측정 결과`));
+    const plan = UP.buildSend({ id: 'n1', tags: [], blocks: long }, { date: '2026-12-21', notebook: '장비사업부 일간회의', titleFormat: '{날짜}', appUrl: APP });
+    assert(plan.clipboard && plan.clipboard.includes('119번째'), '본문 전체가 클립보드로');
+    assert(plan.url.length <= UP.MAX_URL, '주소는 한도 안');
+    assertEqual(parseUpnote(plan.url).searchParams.get('text'), UP.PASTE_NOTE);
+    assertEqual(parseUpnote(plan.url).searchParams.get('title'), '2026-12-21', '제목은 그대로');
+  });
+
+  test('업노트: 링크에서 노트 id 꺼내기 · 열기 주소', () => {
+    const id = '01a2963c-f47a-746e-9bf5-2c22c3355672';
+    assertEqual(UP.parseLink('upnote://x-callback-url/openNote?noteId=' + id), id);
+    assertEqual(UP.parseLink('  ' + id + ' '), id, 'id만');
+    assertEqual(UP.parseLink('https://example.com/?x=1'), null);
+    assertEqual(UP.parseLink('upnote://x-callback-url/openNote?noteId=<script>'), null, '이상한 값');
+    assertEqual(UP.parseLink(''), null);
+    assertEqual(UP.openUrl(id), 'upnote://x-callback-url/openNote?noteId=' + id);
+  });
+
+  test('업노트: 돌아온 주소 읽기 (성공 · 취소)', () => {
+    assertEqual(UP.parseReturn('?upnote-return=n1&noteId=01a29799-ea02-739c-8af7-760d3566267f'),
+      { noteId: 'n1', upnoteId: '01a29799-ea02-739c-8af7-760d3566267f', result: 'success' });
+    assertEqual(UP.parseReturn('?upnote-return=n1&upnote-result=cancel'), { noteId: 'n1', upnoteId: null, result: 'cancel' });
+    assertEqual(UP.parseReturn('?x=1'), null);
+  });
+
+  test('노트: 업노트 연결 칸 저장·정리', () => {
+    let store = note(N.emptyStore(), '회의').store;
+    const id = Object.keys(store.notes)[0];
+    assertEqual([store.notes[id].upnoteId, store.notes[id].upnoteSentAt], [null, null]);
+    store = N.updateNote(store, id, { upnoteId: '01a29799-ea02-739c-8af7-760d3566267f', upnoteSentAt: 77 }, tick());
+    assertEqual([store.notes[id].upnoteId, store.notes[id].upnoteSentAt], ['01a29799-ea02-739c-8af7-760d3566267f', 77]);
+    assertEqual(N.updateNote(store, id, { upnoteId: 'bad id!' }, tick()).notes[id].upnoteId, null, '이상한 id는 버림');
+    assertEqual(N.sanitizeStore({ notes: { a: { title: 'x', upnoteId: 'javascript:alert(1)' } } }).notes.a.upnoteId, null);
+  });
+
   // ---------------------------------------------------------------- 결과 표시
 
   const failed = results.filter((r) => !r.ok);

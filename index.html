@@ -7,14 +7,14 @@
   <meta name="description" content="간단하고 빠른 할 일 관리 앱">
   <title>할 일</title>
   <!-- 앱 버전: scripts/bump-version.sh로만 바꾼다(아래 ?v= 값·화면 표시와 함께 바뀜) -->
-  <meta name="app-version" content="2026.12.18.1138">
+  <meta name="app-version" content="2026.12.22.0844">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230062ff'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <!-- 글꼴: Inter(본문)·Mona Sans(제목) + 한글용 Pretendard. 오프라인이면 시스템 글꼴로 대체된다. -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Mona+Sans:wght@500;600;700&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-  <link rel="stylesheet" href="css/style.css?v=2026.12.18.1138">
+  <link rel="stylesheet" href="css/style.css?v=2026.12.22.0844">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -308,6 +308,25 @@
                 </label>
                 <a class="text-btn nt-journal-link" id="nt-journal-link" href="#/journal" hidden>일기 열기 ↗</a>
               </div>
+              <!-- 업노트: 보내기 · 연결된 업노트 노트 열기 · 링크로 연결 -->
+              <div class="nt-meta up-row">
+                <button class="btn-tool" id="up-send" type="button">업노트로 보내기</button>
+                <a class="btn-tool up-open" id="up-open" href="#" hidden>업노트에서 열기 ↗</a>
+                <button class="text-btn" id="up-link-btn" type="button">업노트 링크 연결</button>
+                <span class="up-status" id="up-status"></span>
+              </div>
+              <form class="up-link-form" id="up-link-form" hidden>
+                <label class="visually-hidden" for="up-link-input">업노트 노트 링크</label>
+                <div class="nt-inline">
+                  <input id="up-link-input" type="text" placeholder="업노트에서 ‘링크 복사’한 주소 붙여넣기" autocomplete="off">
+                  <button class="btn-small" type="submit">연결</button>
+                </div>
+                <div class="nt-meta">
+                  <button class="text-btn" type="button" id="up-link-cancel">취소</button>
+                  <button class="text-btn danger" type="button" id="up-unlink" hidden>연결 끊기</button>
+                </div>
+                <p class="nt-error" id="up-link-error" role="alert"></p>
+              </form>
               <p class="nt-sub"><span id="nt-sub"></span>
                 <span class="mt-save-status" id="nt-save-status" role="status" aria-live="polite"></span></p>
             </div>
@@ -495,7 +514,7 @@
 
     <p class="hint hint-pointer">더블클릭으로 수정 · 좌우로 끌어서 완료/미루기·삭제 · 위아래로 끌어서 순서 변경 (<kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd>)</p>
     <p class="hint hint-touch">오른쪽으로 밀면 완료 · 왼쪽으로 밀면 미루기·삭제 · 길게 눌러 끌면 순서 변경</p>
-    <p class="app-version">버전 <span id="app-version">2026.12.18.1138</span></p>
+    <p class="app-version">버전 <span id="app-version">2026.12.22.0844</span></p>
   </div>
 
   <!-- 오른쪽: 월 달력(마감일 기준) -->
@@ -539,6 +558,26 @@
       <div class="mt-dialog-actions">
         <button class="text-btn" value="cancel" id="mt-dialog-cancel">취소</button>
         <button class="btn-primary" value="ok" id="mt-dialog-ok">확인</button>
+      </div>
+    </form>
+  </dialog>
+  <!-- 업노트로 보내기 -->
+  <dialog class="mt-dialog up-dialog" id="up-dialog" aria-labelledby="up-dialog-title">
+    <form method="dialog" id="up-form">
+      <h2 class="mt-dialog-title" id="up-dialog-title">업노트로 보내기</h2>
+      <div class="up-fields">
+        <label class="nt-field"><span>날짜</span><input type="date" id="up-date" required></label>
+        <label class="nt-field"><span>노트북</span><input type="text" id="up-notebook" autocomplete="off" maxlength="100"></label>
+        <label class="nt-field"><span>제목 형식</span><input type="text" id="up-format" autocomplete="off" maxlength="100"></label>
+      </div>
+      <p class="mt-dialog-message">업노트 노트 제목: <b id="up-title"></b></p>
+      <p class="up-help">제목 형식의 <code>{날짜}</code> · <code>{요일}</code>은 바뀌어 들어가요. 노트북 이름과 제목 형식은 이 기기에 저장돼요.</p>
+      <p class="up-warn" id="up-resend" hidden></p>
+      <p class="up-warn" id="up-long" hidden>노트가 길어서 본문은 클립보드에 복사해 둘게요. 업노트에 노트가 열리면 붙여넣기(Ctrl+V) 해 주세요.</p>
+      <p class="up-help">업노트에서 노트가 만들어지면 이 앱으로 돌아와 자동으로 연결돼요.</p>
+      <div class="mt-dialog-actions">
+        <button class="text-btn" value="cancel" id="up-cancel">취소</button>
+        <button class="btn-primary" value="send" id="up-send-ok">보내기</button>
       </div>
     </form>
   </dialog>
@@ -718,19 +757,20 @@
     </li>
   </template>
 
-  <script src="js/version.js?v=2026.12.18.1138"></script>
-  <script src="js/todo-core.js?v=2026.12.18.1138"></script>
-  <script src="js/docx-template.js?v=2026.12.18.1138"></script>
-  <script src="js/docx-export.js?v=2026.12.18.1138"></script>
-  <script src="js/journal-core.js?v=2026.12.18.1138"></script>
-  <script src="js/notes-core.js?v=2026.12.18.1138"></script>
-  <script src="js/work-core.js?v=2026.12.18.1138"></script>
-  <script src="js/app.js?v=2026.12.18.1138"></script>
-  <script src="js/journal.js?v=2026.12.18.1138"></script>
-  <script src="js/work.js?v=2026.12.18.1138"></script>
-  <script src="js/sync-config.js?v=2026.12.18.1138"></script>
-  <script src="js/sync-core.js?v=2026.12.18.1138"></script>
-  <script src="js/backup-core.js?v=2026.12.18.1138"></script>
-  <script src="js/sync.js?v=2026.12.18.1138"></script>
+  <script src="js/version.js?v=2026.12.22.0844"></script>
+  <script src="js/todo-core.js?v=2026.12.22.0844"></script>
+  <script src="js/docx-template.js?v=2026.12.22.0844"></script>
+  <script src="js/docx-export.js?v=2026.12.22.0844"></script>
+  <script src="js/journal-core.js?v=2026.12.22.0844"></script>
+  <script src="js/notes-core.js?v=2026.12.22.0844"></script>
+  <script src="js/upnote-core.js?v=2026.12.22.0844"></script>
+  <script src="js/work-core.js?v=2026.12.22.0844"></script>
+  <script src="js/app.js?v=2026.12.22.0844"></script>
+  <script src="js/journal.js?v=2026.12.22.0844"></script>
+  <script src="js/work.js?v=2026.12.22.0844"></script>
+  <script src="js/sync-config.js?v=2026.12.22.0844"></script>
+  <script src="js/sync-core.js?v=2026.12.22.0844"></script>
+  <script src="js/backup-core.js?v=2026.12.22.0844"></script>
+  <script src="js/sync.js?v=2026.12.22.0844"></script>
 </body>
 </html>

@@ -5,6 +5,7 @@
  *   { version, notebooks: { [id]: Notebook }, notes: { [id]: Note } }
  *   Notebook = { id, name, parentId(null=최상위), createdAt, updatedAt }   — 2단계까지(최상위 · 하위)
  *   Note     = { id, title, notebookId(null=노트북 없음), tags[], pinned, journalDate(관련 일기 'YYYY-MM-DD'|null),
+ *               upnoteId(연결된 업노트 노트 id|null), upnoteSentAt(업노트로 보낸 시각|null),
  *               blocks[], createdAt, updatedAt }
  * 노트 본문 블록은 일기와 같은 블록(JournalCore.createBlock)을 쓴다.
  * id를 열쇠로 둔 객체라 동기화(SyncCore)에서 항목 하나씩(note:<id>, notebook:<id>) 주고받는다.
@@ -50,6 +51,11 @@
     };
   }
 
+  /** 업노트 노트 id: 영문·숫자·- 만(링크 주소에 그대로 넣으므로) */
+  function cleanUpnoteId(value) {
+    return typeof value === 'string' && /^[0-9a-z][0-9a-z-]{7,99}$/i.test(value) ? value : null;
+  }
+
   function sanitizeNote(id, value) {
     if (!value || typeof value !== 'object') return null;
     const blocks = J.sanitizeBlocks(value.blocks);
@@ -60,6 +66,8 @@
       tags: Core.normalizeTags(value.tags),
       pinned: value.pinned === true,
       journalDate: Core.normalizeDueDate(value.journalDate),
+      upnoteId: cleanUpnoteId(value.upnoteId),
+      upnoteSentAt: Number.isFinite(value.upnoteSentAt) ? value.upnoteSentAt : null,
       blocks: blocks.length ? blocks : [J.createBlock('text')],
       createdAt: time(value.createdAt),
       updatedAt: time(value.updatedAt),
@@ -208,6 +216,8 @@
       tags: Core.normalizeTags(tags),
       pinned: false,
       journalDate: Core.normalizeDueDate(journalDate),
+      upnoteId: null,
+      upnoteSentAt: null,
       blocks: body.length ? body : [J.createBlock('text')],
       createdAt: now,
       updatedAt: now,
@@ -228,11 +238,13 @@
     if ('tags' in patch) next.tags = Core.normalizeTags(patch.tags);
     if ('pinned' in patch) next.pinned = patch.pinned === true;
     if ('journalDate' in patch) next.journalDate = Core.normalizeDueDate(patch.journalDate);
+    if ('upnoteId' in patch) next.upnoteId = cleanUpnoteId(patch.upnoteId);
+    if ('upnoteSentAt' in patch) next.upnoteSentAt = Number.isFinite(patch.upnoteSentAt) ? patch.upnoteSentAt : null;
     if ('blocks' in patch) {
       const blocks = J.sanitizeBlocks(patch.blocks);
       next.blocks = blocks.length ? blocks : [J.createBlock('text')];
     }
-    const same = ['title', 'notebookId', 'pinned', 'journalDate'].every((k) => next[k] === note[k]) &&
+    const same = ['title', 'notebookId', 'pinned', 'journalDate', 'upnoteId', 'upnoteSentAt'].every((k) => next[k] === note[k]) &&
       JSON.stringify(next.tags) === JSON.stringify(note.tags) &&
       JSON.stringify(next.blocks) === JSON.stringify(note.blocks);
     if (same) return store;
