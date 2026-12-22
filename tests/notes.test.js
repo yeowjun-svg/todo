@@ -364,6 +364,48 @@
     assertEqual(N.sanitizeStore({ notes: { a: { title: 'x', upnoteId: 'javascript:alert(1)' } } }).notes.a.upnoteId, null);
   });
 
+  // ---------------------------------------------------------------- 업노트에서 가져오기
+
+  const kinds = (list) => list.map((b) => b.type + (b.type === 'todo' ? (b.checked ? '+' : '-') : '') + ':' + b.text);
+
+  test('가져오기: 줄 → 블록 (제목 · 목록 · 번호 · 체크 · 인용 · 구분선)', () => {
+    const text = ['# 큰 제목', '### 작은 제목', '- 목록', '• 점 목록', '3. 셋째', '- [ ] 할 일', '- [x] 끝낸 일', '☑ 끝남', '[] 빈 칸',
+      '> 인용', '> 💡 알림', '---', '   본문 줄  '].join('\n');
+    assertEqual(kinds(UP.textToBlocks(text).blocks), [
+      'h1:큰 제목', 'h2:작은 제목', 'bullet:목록', 'bullet:점 목록', 'number:셋째', 'todo-:할 일', 'todo+:끝낸 일', 'todo+:끝남', 'todo-:빈 칸',
+      'quote:인용', 'callout:알림', 'divider:', 'text:본문 줄',
+    ]);
+  });
+
+  test('가져오기: 빈 줄 건너뛰기 · 첫 줄이 제목이면 빼기 · 끝의 #태그 줄은 태그로', () => {
+    const r = UP.textToBlocks('\n2026-12-21 (월) 일간회의\n\n본문\n\n- 항목\n\n#부적합 #고객사\n', { title: '2026-12-21 (월) 일간회의' });
+    assertEqual(kinds(r.blocks), ['text:본문', 'bullet:항목']);
+    assertEqual(r.tags, ['부적합', '고객사']);
+    assertEqual(r.counts, { blocks: 2, list: 1, todo: 0 });
+    assertEqual(kinds(UP.textToBlocks('# 안건 정리').blocks), ['h1:안건 정리'], '# 뒤에 띄어쓰기면 제목(태그 아님)');
+  });
+
+  test('가져오기: 보낸 그대로 다시 가져오면 같은 블록 (왕복)', () => {
+    const sent = { id: 'n1', tags: ['부적합'], blocks: [
+      J.createBlock('h1', '안건'), J.createBlock('bullet', '첫째'), J.createBlock('number', '하나'), J.createBlock('number', '둘'),
+      J.createBlock('todo', '재측정', { checked: true }), J.createBlock('todo', '통보'), J.createBlock('quote', '인용'), J.createBlock('text', '마지막'),
+    ] };
+    const body = parseUpnote(UP.buildSend(sent, { date: '2026-12-21', notebook: 'x', titleFormat: '{날짜}', appUrl: APP }).url).searchParams.get('text');
+    const back = UP.textToBlocks(body);
+    assertEqual(kinds(back.blocks), kinds(sent.blocks));
+    assertEqual(back.tags, ['부적합']);
+  });
+
+  test('가져오기: 서식 있는 복사(HTML) → 목록 · 번호 · 체크 살리기', () => {
+    const html = '<h2>안건</h2><p>본문 문장</p><ul><li>점 하나</li><li>점 둘</li></ul><ol><li>번호 하나</li><li>번호 둘</li></ol>' +
+      '<ul data-type="taskList"><li data-checked="true"><label><input type="checkbox" checked></label><div><p>끝낸 일</p></div></li>' +
+      '<li data-checked="false"><label><input type="checkbox"></label><div><p>남은 일</p></div></li></ul><blockquote>인용</blockquote><hr>';
+    const text = UP.htmlToText(html);
+    assertEqual(text, '## 안건\n본문 문장\n- 점 하나\n- 점 둘\n1. 번호 하나\n2. 번호 둘\n- [x] 끝낸 일\n- [ ] 남은 일\n> 인용\n---');
+    assertEqual(kinds(UP.textToBlocks(text).blocks), ['h1:안건', 'text:본문 문장', 'bullet:점 하나', 'bullet:점 둘', 'number:번호 하나', 'number:번호 둘', 'todo+:끝낸 일', 'todo-:남은 일', 'quote:인용', 'divider:']);
+    assertEqual(UP.htmlToText(''), null);
+  });
+
   // ---------------------------------------------------------------- 결과 표시
 
   const failed = results.filter((r) => !r.ok);

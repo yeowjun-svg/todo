@@ -90,6 +90,16 @@
     upLinkCancel: byId('up-link-cancel'),
     upUnlink: byId('up-unlink'),
     upLinkError: byId('up-link-error'),
+    upImport: byId('up-import'),
+    upUndo: byId('up-undo'),
+    upImportForm: byId('up-import-form'),
+    upImportText: byId('up-import-text'),
+    upImportPreview: byId('up-import-preview'),
+    upImportClip: byId('up-import-clip'),
+    upImportOpen: byId('up-import-open'),
+    upImportReplace: byId('up-import-replace'),
+    upImportAppend: byId('up-import-append'),
+    upImportCancel: byId('up-import-cancel'),
     upDialog: byId('up-dialog'),
     upForm: byId('up-form'),
     upDate: byId('up-date'),
@@ -166,6 +176,7 @@
   let noteMetaTimer = null;
   let allSelected = false; // 페이지 전체 선택(Ctrl+A 두 번 · [전체 선택])
   let pendingCopy = false; // 전체 선택 중 Ctrl+C: copy 이벤트가 안 오면 직접 복사
+  let importUndo = null; // { noteId, blocks, tags } — 업노트에서 가져오기 직전의 본문(되돌리기용)
   let date = null; // 열린 일기 날짜('YYYY-MM-DD') · TEMPLATE · NOTES_HOME · 'note:<id>'. 다른 화면이면 null
   let blocks = null; // 열린 페이지의 블록(편집용 사본). 일기가 없으면 null
   let linked = new Set(); // 할 일에 마지막으로 반영한 연결 id들
@@ -260,6 +271,8 @@
     closeSlash();
     closeMenu();
     clearAllSelected();
+    els.upImportForm.hidden = true;
+    els.upLinkForm.hidden = true;
     date = target;
     dirty.clear();
     if (target === TEMPLATE) {
@@ -1077,6 +1090,8 @@
     els.upSend.textContent = note.upnoteSentAt ? '업노트로 다시 보내기' : '업노트로 보내기';
     els.upLinkBtn.textContent = linked ? '업노트 연결 바꾸기' : '업노트 링크 연결';
     els.upUnlink.hidden = !linked;
+    els.upUndo.hidden = !(importUndo && importUndo.noteId === note.id);
+    els.upImportOpen.hidden = !linked;
     const bits = [];
     if (note.upnoteSentAt) bits.push('업노트로 보냄 · ' + whenText(note.upnoteSentAt));
     if (linked) bits.push('🔗 연결됨');
@@ -1182,6 +1197,104 @@
     const path = location.pathname + (note ? '#/notes/' + encodeURIComponent(note.id) : '#/notes');
     location.replace(path); // 주소의 ?upnote-return…을 지우고 다시 연다
     return true;
+  }
+
+
+  // ---- 업노트에서 가져오기
+
+  function importPlan() {
+    const note = openNote();
+    if (!note) return null;
+    return U.textToBlocks(els.upImportText.value, { title: note.title });
+  }
+
+  function previewImport() {
+    const plan = importPlan();
+    const empty = !plan || !plan.blocks.length;
+    els.upImportReplace.disabled = empty;
+    els.upImportAppend.disabled = empty;
+    if (empty) {
+      els.upImportPreview.textContent = els.upImportText.value.trim() ? '가져올 내용이 없어요.' : '';
+      return;
+    }
+    const c = plan.counts;
+    const kinds = [c.list ? `목록 ${c.list}` : '', c.todo ? `체크 ${c.todo}` : ''].filter(Boolean).join(' · ');
+    const tags = plan.tags.length ? ` · 태그 ${plan.tags.map((t) => '#' + t).join(' ')}` : '';
+    const now = (blocks || []).filter((b) => b.type === 'divider' || b.text.trim()).length;
+    els.upImportPreview.textContent = `가져올 내용: 블록 ${c.blocks}개${kinds ? ` (${kinds})` : ''}${tags} → 지금 본문 블록 ${now}개`;
+  }
+
+  /** 붙여 넣은 서식 있는 글(HTML)은 목록·체크를 살린 글로 바꿔 넣는다 */
+  function insertImportText(text) {
+    const area = els.upImportText;
+    const start = area.selectionStart ?? area.value.length;
+    const end = area.selectionEnd ?? area.value.length;
+    area.value = area.value.slice(0, start) + text + area.value.slice(end);
+    area.selectionStart = area.selectionEnd = start + text.length;
+    previewImport();
+  }
+
+  function openImport() {
+    const note = openNote();
+    if (!note) return;
+    els.upLinkForm.hidden = true;
+    els.upImportForm.hidden = !els.upImportForm.hidden;
+    if (els.upImportForm.hidden) return;
+    els.upImportText.value = '';
+    previewImport();
+    els.upImportText.focus();
+  }
+
+  async function importFromClipboard() {
+    let text = null;
+    try {
+      if (navigator.clipboard && navigator.clipboard.read) {
+        for (const item of await navigator.clipboard.read()) {
+          if (item.types.includes('text/html')) text = U.htmlToText(await (await item.getType('text/html')).text());
+          if (!text && item.types.includes('text/plain')) text = await (await item.getType('text/plain')).text();
+          if (text) break;
+        }
+      }
+      if (!text) text = await navigator.clipboard.readText();
+    } catch {
+      text = null;
+    }
+    if (!text) {
+      els.upImportPreview.textContent = '클립보드를 읽지 못했어요. 칸을 누르고 붙여넣기(Ctrl+V) 해 주세요.';
+      els.upImportText.focus();
+      return;
+    }
+    els.upImportText.value = text;
+    previewImport();
+  }
+
+  function applyImport(mode) {
+    const note = openNote();
+    const plan = importPlan();
+    if (!note || !plan || !plan.blocks.length || !blocks) return;
+    flush();
+    importUndo = { noteId: note.id, blocks: structuredClone(blocks), tags: note.tags.slice() };
+    const kept = mode === 'append' ? blocks.filter((b, i) => i < blocks.length - 1 || b.type === 'divider' || b.text.trim()) : [];
+    blocks = [...kept, ...plan.blocks];
+    const first = plan.blocks[0];
+    structural({ id: first.id, offset: 0 });
+    if (plan.tags.length) updateOpenNote({ tags: [...note.tags, ...plan.tags] });
+    els.upImportForm.hidden = true;
+    els.upImportText.value = '';
+    renderNoteHead();
+    setStatus(mode === 'append' ? '업노트 내용을 끝에 덧붙였어요' : '업노트 내용으로 바꿨어요 · 잘못되면 [가져오기 되돌리기]');
+  }
+
+  function undoImport() {
+    const note = openNote();
+    if (!note || !importUndo || importUndo.noteId !== note.id) return;
+    blocks = structuredClone(importUndo.blocks);
+    const tags = importUndo.tags;
+    importUndo = null;
+    structural(blocks.length ? { id: blocks[0].id, offset: 0 } : null);
+    updateOpenNote({ tags });
+    renderNoteHead();
+    setStatus('가져오기 전으로 되돌렸어요');
   }
 
   // ---- 전체 선택 · 복사
@@ -2617,6 +2730,31 @@
     closeLinkForm();
     setStatus('업노트 노트와 연결했어요');
   });
+
+  els.upImport.addEventListener('click', openImport);
+  els.upImportOpen.addEventListener('click', () => {
+    const note = openNote();
+    if (note && note.upnoteId) openExternal(U.openUrl(note.upnoteId));
+  });
+  els.upImportCancel.addEventListener('click', () => {
+    els.upImportForm.hidden = true;
+    els.upImportText.value = '';
+  });
+  els.upImportClip.addEventListener('click', importFromClipboard);
+  els.upImportText.addEventListener('input', previewImport);
+  els.upImportText.addEventListener('paste', (event) => {
+    const html = event.clipboardData && event.clipboardData.getData('text/html');
+    const converted = html ? U.htmlToText(html) : null;
+    if (!converted) return; // 일반 글은 브라우저가 그대로 붙여 넣는다
+    event.preventDefault();
+    insertImportText(converted);
+  });
+  els.upImportForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    applyImport(event.submitter && event.submitter.value === 'append' ? 'append' : 'replace');
+  });
+  els.upUndo.addEventListener('click', undoImport);
+
   els.upUnlink.addEventListener('click', () => {
     updateOpenNote({ upnoteId: null });
     closeLinkForm();
