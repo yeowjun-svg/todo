@@ -135,6 +135,7 @@ create index if not exists items_trash_user_time on public.items_trash (user_id,
 alter table public.items_trash enable row level security;
 drop policy if exists "trash select own" on public.items_trash;
 create policy "trash select own" on public.items_trash for select to authenticated using (auth.uid() = user_id);
+revoke all on public.items_trash from anon, authenticated;
 grant select on public.items_trash to authenticated;
 
 -- 항목이 '지움'으로 바뀌기 직전의 내용을 휴지통에 옮겨 둔다.
@@ -146,6 +147,7 @@ begin
   end if;
   return new;
 end $$;
+revoke all on function public.items_keep_deleted() from public, anon, authenticated;
 
 drop trigger if exists items_keep_deleted on public.items;
 create trigger items_keep_deleted before update on public.items

@@ -436,6 +436,23 @@
     assertEqual([r[1].dueDate, r[1].dueTime], ['2026-12-16', '10:00']);
   });
 
+  test('맨 위 고정: 켜고 끄기 · 순서 · 저장 · 반복 회차', () => {
+    let todos = [];
+    for (const [id, due] of [['c', null], ['b', '2026-12-20'], ['a', TODAY]]) todos = Core.addTodo(todos, id, { id, dueDate: due });
+    assert(!('pinned' in Core.sanitizeTodos(todos)[0]), '고정하지 않으면 칸이 없다');
+    const order = (list, hold) => Core.pinnedFirst(Core.sortByDue(list, hold), hold).map((t) => t.id).join('');
+    const pinned = Core.togglePin(todos, 'c');
+    assertEqual([order(todos), order(pinned), order(Core.togglePin(pinned, 'b'))], ['abc', 'cab', 'bca']);
+    assertEqual(Core.sanitizeTodos(JSON.parse(JSON.stringify(pinned))).find((t) => t.id === 'c').pinned, true);
+    assert(!('pinned' in Core.togglePin(pinned, 'c').find((t) => t.id === 'c')), '풀면 칸도 없어진다');
+    const done = Core.toggleTodo(pinned, 'c');
+    assertEqual([order(done), order(done, new Set(['c']))], ['abc', 'cab'], '완료하면 아래로');
+    assert(Core.pinnedFirst(todos) === todos, '그대로면 원본');
+    let r = Core.togglePin(Core.addTodo([], '회의', { id: 'r', dueDate: TODAY, repeat: 'weekly' }), 'r');
+    r = Core.applyRepeats(Core.toggleTodo(r, 'r'), Date.now(), TODAY);
+    assertEqual(r[1].pinned, true, '다음 회차도 고정');
+  });
+
   test('빠른 입력: 시각', () => {
     const p = (text, now) => {
       const r = Core.parseQuickInput(text, TODAY, now);

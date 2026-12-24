@@ -14,6 +14,7 @@
  *   doing: boolean,  // 진행 중 표시(완료면 항상 false). 상태: 미완(todo) / 진행(doing) / 완료(done)
  *   assignee: string,  // 담당자(예전 회의록 기능에서 옴, 최대 MAX_ASSIGNEE_LENGTH자)
  *   dueTime?: string,  // 마감 시각 'HH:MM'(24시간). 마감일이 있고 시간을 정했을 때만 있는 필드
+ *   pinned?: true,  // 맨 위에 고정한 할 일에만 있는 필드(dueTime과 같은 이유)
  *   journalDate: string|null,  // 예전 일기 기능에서 등록된 할 일이면 그 일기 날짜(지금은 화면에 쓰지 않음)
  *   tags: string[],  // 프로젝트·분류 태그('#' 없이, 최대 MAX_TAGS개)
  *   repeat: null | { freq: 'daily'|'weekdays'|'weekly'|'biweekly'|'monthly', day?: 1~31 },  // 반복 규칙(day는 매월의 기준일)
@@ -487,6 +488,7 @@
           tags: (todo.tags || []).slice(),
           repeat: { ...todo.repeat },
           repeatNextId: null,
+          ...(todo.pinned ? { pinned: true } : {}),
         }, todo.dueTime);
         spawned.set(todo.id, copy);
         changed = true;
@@ -855,6 +857,21 @@
     return sorted.every((todo, i) => todo === todos[i]) ? todos : sorted;
   }
 
+  /** 맨 위 고정을 켜고 끈다. */
+  function togglePin(todos, id) {
+    return updateById(todos, id, (todo) => {
+      const { pinned, ...rest } = todo;
+      return pinned ? rest : { ...rest, pinned: true };
+    });
+  }
+
+  /** 고정한 미완료 할 일을 맨 위로(나머지 순서는 그대로). 순서가 그대로면 원본 배열. hold는 sortByDue와 같다. */
+  function pinnedFirst(todos, hold) {
+    const top = (todo) => todo.pinned === true && (!todo.completed || Boolean(hold && hold.has(todo.id)));
+    const sorted = [...todos.filter(top), ...todos.filter((todo) => !top(todo))];
+    return sorted.every((todo, i) => todo === todos[i]) ? todos : sorted;
+  }
+
   function removeTodo(todos, id) {
     const next = todos.filter((todo) => todo.id !== id);
     return next.length === todos.length ? todos : next;
@@ -911,6 +928,7 @@
         tags: normalizeTags(item.tags),
         repeat: normalizeRepeat(item.repeat, item.dueDate),
         repeatNextId: typeof item.repeatNextId === 'string' && item.repeatNextId ? item.repeatNextId : null,
+        ...(item.pinned === true ? { pinned: true } : {}),
       }, item.dueTime));
     }
     return todos;
@@ -970,6 +988,8 @@
     groupByDueDate,
     moveTodo,
     sortByDue,
+    togglePin,
+    pinnedFirst,
     removeMany,
     parseQuery,
     matchesQuery,

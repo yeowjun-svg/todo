@@ -216,9 +216,9 @@
     render();
   }
 
-  /** 화면에 보일 순서. 마감일순이면 정렬하고, 직접 정렬이면 저장된 순서 그대로. */
+  /** 화면에 보일 순서. 마감일순이면 정렬하고, 직접 정렬이면 저장된 순서 그대로. 고정한 일은 언제나 맨 위. */
   function orderedTodos() {
-    return sortMode === 'due' ? Core.sortByDue(todos, holding) : todos;
+    return Core.pinnedFirst(sortMode === 'due' ? Core.sortByDue(todos, holding) : todos, holding);
   }
 
   /**
@@ -226,8 +226,8 @@
    * 옮기기 계산의 바탕이 될 배열을 돌려준다.
    */
   function baseForManualMove() {
-    if (sortMode !== 'due') return todos;
     const base = orderedTodos();
+    if (sortMode !== 'due') return base;
     sortMode = 'manual';
     try {
       window.localStorage.setItem(SORT_KEY, 'manual');
@@ -460,6 +460,12 @@
     assignee.title = todo.assignee ? '담당자: ' + todo.assignee : '';
     li.querySelector('.memo-btn').setAttribute('aria-label', `‘${todo.title}’ 메모${todo.notes ? ' (작성됨)' : ''}`);
     li.querySelector('.memo-btn').classList.toggle('has-notes', Boolean(todo.notes));
+    const pinned = todo.pinned === true && !todo.completed;
+    li.classList.toggle('pinned', pinned);
+    const pin = li.querySelector('.pin-btn');
+    pin.setAttribute('aria-pressed', String(pinned));
+    pin.setAttribute('aria-label', `‘${todo.title}’ 맨 위에 고정`);
+    pin.title = pinned ? '맨 위 고정 풀기' : '맨 위에 고정';
     li.classList.toggle('overdue', Core.isOverdue(todo, today));
     li.classList.toggle('editing', editing);
     li.querySelector('.todo-toggle').checked = todo.completed;
@@ -1567,6 +1573,11 @@
       startEditing(id);
     } else if (has('delete-btn') || has('swipe-delete')) {
       deleteItem(li);
+    } else if (has('pin-btn')) {
+      setTodos(Core.togglePin(todos, id));
+      const on = findTodo(id)?.pinned === true;
+      announce(on ? '맨 위에 고정했어요' : '고정을 풀었어요');
+      if (event.detail === 0) button.focus({ preventScroll: true }); // 키보드로 눌렀으면 옮겨진 자리에서 포커스 유지
     } else if (has('postpone-btn') || has('swipe-postpone')) {
       postpone(li);
     } else if (has('edit-due-clear')) {

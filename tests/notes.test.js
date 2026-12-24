@@ -245,6 +245,20 @@
       },
     });
 
+  test('잠금: 고치기·지우기를 막고, 고정·잠금 풀기는 된다', () => {
+    const { store: s0, note } = N.createNote(N.emptyStore(), { title: '중요', blocks: [J.createBlock('text', '본문')], now: 10 });
+    assert(!('locked' in N.sanitizeStore(s0).notes[note.id]), '잠그지 않으면 칸이 없다(동기화 해시 유지)');
+    const locked = N.updateNote(s0, note.id, { locked: true }, 20);
+    assertEqual([locked.notes[note.id].locked, locked.notes[note.id].updatedAt], [true, 10]);
+    assertEqual(N.sanitizeStore(JSON.parse(JSON.stringify(locked))).notes[note.id].locked, true, '저장 뒤에도');
+    assert(N.updateNote(locked, note.id, { title: 'x', tags: ['y'], blocks: [] }) === locked, '고치기 막음');
+    assert(N.deleteNote(locked, note.id) === locked, '지우기 막음');
+    assertEqual(N.updateNote(locked, note.id, { pinned: true }).notes[note.id].pinned, true);
+    const open = N.updateNote(locked, note.id, { locked: false });
+    assert(!('locked' in open.notes[note.id]), '풀면 칸도 없어진다');
+    assertEqual(Object.keys(N.deleteNote(open, note.id).notes), []);
+  });
+
   test('예전 일기 → 노트: 내용 있는 날만, 원본 그대로, 다시 눌러도 두 벌이 안 된다', () => {
     const journal = journalStore();
     journal.entries['2026-12-15'] = J.sanitizeStore({ entries: { '2026-12-15': { blocks: [{ type: 'h2', text: '계획' }] } } }).entries['2026-12-15'];

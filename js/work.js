@@ -418,12 +418,17 @@
       showStatus(els.status, '알림 권한이 없어요. 브라우저의 사이트 설정에서 알림을 허용해 주세요.');
       return;
     }
+    // 켜자마자 눌렀으면 서버 등록이 끝난 뒤에 보낸다
+    if (notifySettings().enabled && !notifySettings().push) {
+      showStatus(els.status, '이 기기를 서버에 등록하는 중이에요…');
+      await registerPush();
+    }
     if (notifySettings().push && (await window.TodoPush.test())) {
-      showStatus(els.status, '서버로 시험 알림을 보냈어요. 앱을 닫고 잠시 기다려 보세요(1분에 한 번 보낼 수 있어요).');
+      showStatus(els.status, '서버에서 ‘알림 시험’을 보냈어요. 앱을 닫고 잠시 기다려 보세요(1분에 한 번 보낼 수 있어요).');
       return;
     }
     const ok = await showNotification('오늘 할 일 알림(미리 보기)', notifyBody() || '오늘 마감이나 밀린 일이 없어요.');
-    showStatus(els.status, ok ? '알림을 보냈어요.' : '알림을 띄우지 못했어요. 홈 화면에 추가한 앱이나 PC 브라우저에서 시도해 주세요.');
+    showStatus(els.status, ok ? '앱에서 직접 띄운 미리 보기예요(서버 알림은 아니에요).' : '알림을 띄우지 못했어요. 홈 화면에 추가한 앱이나 PC 브라우저에서 시도해 주세요.');
   });
 
   // ---------------------------------------------------------------- 주간 업무 보고
