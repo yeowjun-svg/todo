@@ -7,7 +7,7 @@
  *   #/notes/<id>   노트 하나
  *   #/journal…     예전 일기 주소 → #/notes로 보낸다
  *
- * 노트의 할 일 블록은 체크만 되고 할 일 목록과 연결하지 않는다.
+ * 할 일 블록은 [할 일로]를 누르면 할 일 목록에 등록된다. 그 뒤로는 체크(완료)만 서로 맞추고 글·마감은 따로 둔다.
  * 저장돼 있던 일기는 지우지 않고, 옆 패널의 [노트로 옮기기]로 노트에 복사할 수 있다.
  */
 (function () {
@@ -79,6 +79,17 @@
     ntTags: byId('nt-tags'),
     ntPin: byId('nt-pin'),
     ntLock: byId('nt-lock'),
+    found: byId('found-notes'),
+    foundTitle: byId('found-notes-title'),
+    foundList: byId('found-notes-list'),
+    ntTemplate: byId('nt-template'),
+    ntNewTemplate: byId('nt-new-template'),
+    tdDialog: byId('td-dialog'),
+    tdForm: byId('td-form'),
+    tdTitle: byId('td-title'),
+    tdDate: byId('td-date'),
+    tdTime: byId('td-time'),
+    tdExtra: byId('td-extra'),
     ntLocked: byId('nt-locked'),
     ntSub: byId('nt-sub'),
     ntSaveStatus: byId('nt-save-status'),
@@ -124,6 +135,7 @@
     todo: '할 일',
     quote: '인용',
     callout: '강조할 내용',
+    toggle: '토글 제목 (Enter로 안쪽 내용 쓰기)',
   };
   const TYPE_NAMES = Object.fromEntries(J.COMMANDS.map((c) => [c.type, c.label]));
   const RESULT_MARKERS = { bullet: '•', number: '•', quote: '❝', callout: '💡', h1: '#', h2: '#', h3: '#', text: '', todo: '☐' };
@@ -133,8 +145,13 @@
   let plaintextOnly = true; // contenteditable="plaintext-only" 지원 여부(첫 블록을 만들 때 확인)
 
   let notes = N.loadStore(storage, NOTES_KEY);
+  const FOLD_KEY = 'todo-app/note-folds/v1';
+  const MAX_FOLDS = 500;
+  /** 접어 둔 토글 id(이 기기에만 저장 — 접고 펴도 노트가 '수정됨'이 되지 않는다) */
+  const folded = new Set(loadFolds());
   let noteFilter = N.FILTER_ALL; // 노트 목록 필터: 전체 · 고정 · 노트북 없음 · 노트북 id
   let noteTag = ''; // 고른 태그(없으면 '')
+  const MAX_FOUND = 20; // 통합 검색에서 상대 쪽 결과를 보여 줄 개수
   let noteMetaTimer = null;
   let allSelected = false; // 페이지 전체 선택(Ctrl+A 두 번 · [전체 선택])
   let pendingCopy = false; // 전체 선택 중 Ctrl+C: copy 이벤트가 안 오면 직접 복사
@@ -275,6 +292,7 @@
 
   /** 구조가 바뀐 뒤(블록 추가·삭제·이동·종류 변경): 다시 그리고 바로 저장한다. */
   function structural(focus) {
+    blocks = J.fixInside(blocks);
     renderBlocks({ focus });
     persist();
   }
@@ -413,8 +431,59 @@
     return index === -1 ? null : { block: blocks[index], index, row };
   }
 
+  // ---- 토글 접기
+
+  function loadFolds() {
+    try {
+      const list = JSON.parse(storage?.getItem(FOLD_KEY) || '[]');
+      return Array.isArray(list) ? list.filter((id) => typeof id === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function setFolded(id, closed) {
+    if (closed) folded.add(id);
+    else folded.delete(id);
+    try {
+      storage?.setItem(FOLD_KEY, JSON.stringify(Array.from(folded).slice(-MAX_FOLDS)));
+    } catch {
+      /* 저장하지 못해도 이번에는 접힌다 */
+    }
+    applyFolds();
+  }
+
+  /** 접힌 토글의 안쪽 줄을 숨기고 삼각형 방향을 맞춘다(다시 그리지 않아 커서가 그대로 있다). */
+  function applyFolds() {
+    const hidden = J.hiddenIds(blocks, folded);
+    for (const row of els.blocks.querySelectorAll('.jr-block')) {
+      row.hidden = hidden.has(row.dataset.id);
+      row.querySelector('.jr-fold')?.setAttribute('aria-expanded', String(!folded.has(row.dataset.id)));
+    }
+  }
+
+  /** 접힌 토글 안의 블록이면 그 토글을 펼친다. */
+  function revealBlock(id) {
+    const index = indexOfId(id);
+    const head = index === -1 ? -1 : J.toggleOf(blocks, index);
+    if (head !== -1 && folded.has(blocks[head].id)) setFolded(blocks[head].id, false);
+  }
+
+  function isFoldedAt(index) {
+    return folded.has(blocks[index].id) && J.unitEnd(blocks, index) > index + 1;
+  }
+
+  /** index 블록 다음에 새 블록을 넣을 자리: 펼친 토글이면 안쪽 첫 줄, 접힌 토글이면 그 토글 아래. */
+  function slotAfter(index) {
+    const block = blocks[index];
+    if (!block) return { at: index + 1, inside: false };
+    if (block.toggle && isFoldedAt(index)) return { at: J.unitEnd(blocks, index), inside: false };
+    return { at: index + 1, inside: Boolean(block.toggle || block.inside) };
+  }
+
   /** 블록에 포커스(텍스트면 커서 위치까지). offset: 숫자 | 'end' */
   function focusBlock(id, offset = 'end') {
+    revealBlock(id);
     const row = rowOf(id);
     if (!row) return;
     const text = row.querySelector('.jr-text');
@@ -431,8 +500,9 @@
   }
 
   function focusNeighbor(index, direction, offset) {
-    const target = blocks[index + direction];
-    if (target) focusBlock(target.id, offset);
+    let i = index + direction;
+    while (blocks[i] && rowOf(blocks[i].id)?.hidden) i += direction; // 접힌 내용은 건너뛴다
+    if (blocks[i]) focusBlock(blocks[i].id, offset);
   }
 
   // ---------------------------------------------------------------- 그리기
@@ -467,8 +537,10 @@
         restore = { id: row.dataset.id, offset: part === 'text' ? caretOffset(active) : 'end', part };
       }
     }
+    pullLinked();
     const numbers = J.numberLabels(blocks);
     els.blocks.replaceChildren(...blocks.map((block, i) => buildRow(block, numbers.get(i))));
+    applyFolds();
     renderPage();
     if (restore) {
       if (!restore.part || restore.part === 'text') focusBlock(restore.id, restore.offset);
@@ -490,18 +562,110 @@
     el.contentEditable = 'true';
   }
 
+  // ---- 할 일 블록 ↔ 할 일
+
+  function linkedTodo(block) {
+    return block.todoId ? App.getTodos().find((t) => t.id === block.todoId) || null : null;
+  }
+
+  /** 할 일로 보낸 블록의 체크를 그 할 일의 완료에 맞춘다(지워진 할 일이면 그대로). */
+  function pullLinked() {
+    if (!blocks) return;
+    blocks.forEach((block, i) => {
+      const todo = linkedTodo(block);
+      if (todo && todo.completed !== block.checked) blocks[i] = { ...block, checked: todo.completed };
+    });
+  }
+
+  /** 할 일 블록 오른쪽: 보내기 전이면 [할 일로], 보냈으면 마감과 함께 그 할 일로 가는 버튼 */
+  function updateLink(row, block) {
+    row.querySelector('.jr-todo-link')?.remove();
+    if (block.type !== 'todo') return;
+    const todo = linkedTodo(block);
+    if (!todo && (block.checked || isLocked())) return;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'jr-todo-link';
+    if (todo) {
+      const due = todo.dueDate
+        ? Core.describeDue(todo.dueDate, App.getToday(), todo.completed, { time: todo.dueTime, now: Core.toTimeString(new Date()) }).label
+        : '';
+      button.classList.add('is-linked');
+      button.textContent = (todo.completed ? '완료' : due || '할 일') + ' ↗';
+      button.title = '할 일 목록에서 보기';
+      button.setAttribute('aria-label', `할 일 ‘${todo.title}’ 보기`);
+    } else {
+      button.textContent = '할 일로';
+      button.title = '날짜를 정해 할 일 목록에 등록';
+    }
+    row.append(button);
+  }
+
+  /** 할 일이 바뀜(완료·마감·삭제): 열린 노트의 체크와 버튼을 맞춘다. */
+  function onTodosChange() {
+    if (!blocks) return;
+    pullLinked();
+    for (const block of blocks) {
+      if (!block.todoId) continue;
+      const row = rowOf(block.id);
+      if (!row) continue;
+      row.classList.toggle('checked', block.checked);
+      const box = row.querySelector('.jr-check');
+      if (box) box.checked = block.checked;
+      updateLink(row, block);
+    }
+  }
+
+  let sending = null; // { id, repeat, tags } 할 일로 보내는 중인 블록
+
+  function openSendTodo(block) {
+    const parsed = Core.parseQuickInput(J.planTitle(block.text), App.getToday(), Core.toTimeString(new Date()));
+    if (!parsed.title) {
+      focusBlock(block.id, 'end');
+      setStatus('할 일 내용을 먼저 적어 주세요');
+      return;
+    }
+    sending = { id: block.id, repeat: parsed.repeat, tags: parsed.tags, priority: parsed.priority };
+    els.tdTitle.value = parsed.title;
+    els.tdDate.value = parsed.dueDate || '';
+    els.tdTime.value = parsed.dueTime || '';
+    const extra = [parsed.priority ? '우선순위 ' + Core.PRIORITY_LABELS[parsed.priority] : '', parsed.repeat ? '반복 ' + Core.repeatLabel(parsed.repeat) : '', ...parsed.tags.map((t) => '#' + t)].filter(Boolean);
+    els.tdExtra.textContent = extra.length ? '함께 등록: ' + extra.join(' · ') : '';
+    els.tdExtra.hidden = !extra.length;
+    els.tdDialog.showModal();
+    (els.tdDate.value ? els.tdTitle : els.tdDate).focus();
+  }
+
+  function sendTodo() {
+    const index = sending ? indexOfId(sending.id) : -1;
+    const title = els.tdTitle.value.trim();
+    if (index === -1 || isLocked() || !title) return;
+    const time = Core.normalizeDueTime(els.tdTime.value);
+    const day = Core.normalizeDueDate(els.tdDate.value) ||
+      (time ? Core.dateForTime(time, App.getToday(), Core.toTimeString(new Date())) : null);
+    const id = Core.createId();
+    const { repeat, tags, priority } = sending;
+    sending = null;
+    if (!App.update((todos) => Core.addTodo(todos, title, { id, dueDate: day, dueTime: time, repeat, tags, priority, noteId: noteIdOf(date) }))) return;
+    blocks[index] = { ...blocks[index], todoId: id };
+    renderBlocks();
+    persist();
+    setStatus('할 일에 등록했어요');
+  }
+
   function buildRow(block, number) {
     const row = document.createElement('div');
     row.className = 'jr-block';
     row.dataset.id = block.id;
     row.dataset.type = block.type;
+    row.classList.toggle('inside', block.inside === true);
     row.classList.toggle('checked', block.type === 'todo' && block.checked);
 
     const handle = document.createElement('button');
     handle.type = 'button';
     handle.className = 'jr-handle';
     handle.title = '끌어서 옮기기 · 눌러서 메뉴';
-    handle.setAttribute('aria-label', `${TYPE_NAMES[block.type]} 블록 메뉴`);
+    handle.setAttribute('aria-label', `${TYPE_NAMES[J.kindOf(block)]} 블록 메뉴`);
     handle.setAttribute('aria-haspopup', 'menu');
     handle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>';
     row.append(handle);
@@ -516,7 +680,15 @@
       return row;
     }
 
-    if (block.type === 'bullet' || block.type === 'number' || block.type === 'callout') {
+    if (block.toggle) {
+      const fold = document.createElement('button');
+      fold.type = 'button';
+      fold.className = 'jr-fold';
+      fold.title = '접기 · 펼치기';
+      fold.setAttribute('aria-label', '토글 펼치기');
+      fold.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 5l10 7-10 7z"/></svg>';
+      row.append(fold);
+    } else if (block.type === 'bullet' || block.type === 'number' || block.type === 'callout') {
       const marker = document.createElement('span');
       marker.className = 'jr-marker';
       marker.setAttribute('aria-hidden', 'true');
@@ -538,11 +710,12 @@
     text.spellcheck = true;
     text.setAttribute('role', 'textbox');
     text.setAttribute('aria-multiline', 'true');
-    text.setAttribute('aria-label', TYPE_NAMES[block.type]);
-    text.dataset.placeholder = PLACEHOLDERS[block.type] || '';
+    text.setAttribute('aria-label', TYPE_NAMES[J.kindOf(block)]);
+    text.dataset.placeholder = PLACEHOLDERS[J.kindOf(block)] || '';
     text.textContent = block.text;
     if (J.isHeading(block.type)) text.setAttribute('aria-level', block.type.slice(1));
     row.append(text);
+    updateLink(row, block);
 
     return row;
   }
@@ -582,6 +755,8 @@
     els.ntPin.textContent = note.pinned ? '📌 맨 위에 고정됨' : '📌 맨 위에 고정';
     els.ntLock.setAttribute('aria-pressed', String(isLocked()));
     els.ntLock.textContent = isLocked() ? '🔒 잠김 · 풀기' : '🔓 잠금';
+    els.ntTemplate.setAttribute('aria-pressed', String(note.template === true));
+    els.ntTemplate.textContent = note.template ? '📄 양식으로 쓰는 중' : '📄 양식으로 쓰기';
     els.ntLocked.hidden = !isLocked();
     els.ntTitle.readOnly = isLocked();
     els.ntTags.readOnly = isLocked();
@@ -635,6 +810,20 @@
     return li;
   }
 
+  function renderTemplates() {
+    const select = els.ntNewTemplate;
+    const value = select.value;
+    const { basic, mine } = N.templateList(notes);
+    const group = (label, list) => {
+      const el = document.createElement('optgroup');
+      el.label = label;
+      el.append(...list.map((t) => new Option(t.name, t.key)));
+      return el;
+    };
+    select.replaceChildren(new Option('양식 없이', ''), group('기본 양식', basic), ...(mine.length ? [group('내 양식', mine)] : []));
+    select.value = [...basic, ...mine].some((t) => t.key === value) ? value : '';
+  }
+
   function renderNotesSide() {
     if (noteFilter !== N.FILTER_ALL && noteFilter !== N.FILTER_PINNED && noteFilter !== N.FILTER_NONE && !notes.notebooks[noteFilter]) {
       noteFilter = N.FILTER_ALL; // 다른 기기에서 지운 노트북
@@ -659,6 +848,7 @@
       ? `‘${N.notebookPath(notes, noteFilter)}’ 노트북에 만들어요${noteTag ? ` · #${noteTag}` : ''}`
       : `노트북 없이 만들어요${noteTag ? ` · #${noteTag}` : ''}`;
 
+    renderTemplates();
     const noteTags = N.allTags(notes);
     if (noteTag && !noteTags.some((t) => t.tag.toLowerCase() === noteTag.toLowerCase())) noteTag = '';
     const chips = tagChips(noteTag);
@@ -1201,17 +1391,50 @@
     const groups = isSearch
       ? N.searchNotes(notes, terms).map(({ note, blocks: list }) => ({ note, list }))
       : N.listNotes(notes, { tag: results.tag }).map((note) => ({ note, list: previewBlocks(note.blocks) }));
+    const found = isSearch ? App.getTodos().filter((t) => Core.matchesQuery(t, terms)) : [];
     const label = isSearch ? `‘${results.query}’ 검색 결과` : `#${results.tag} 모아 보기`;
-    els.resultsTitle.textContent = `${label} · 노트 ${groups.length}건`;
-    els.resultsEmpty.textContent = isSearch ? '일치하는 노트가 없어요.' : '이 태그를 단 노트가 없어요.';
+    els.resultsTitle.textContent = `${label} · 노트 ${groups.length}건${isSearch ? ` · 할 일 ${found.length}건` : ''}`;
+    els.resultsEmpty.textContent = isSearch ? '일치하는 노트나 할 일이 없어요.' : '이 태그를 단 노트가 없어요.';
     els.resultsList.replaceChildren(
       ...groups.map(({ note, list }) =>
-        resultGroup(NOTE_PREFIX + note.id, '#/notes/' + encodeURIComponent(note.id), noteHead(note), list, terms))
+        resultGroup(NOTE_PREFIX + note.id, '#/notes/' + encodeURIComponent(note.id), noteHead(note), list, terms)),
+      ...(found.length ? [todoGroup(found, terms)] : [])
     );
-    els.resultsEmpty.hidden = groups.length > 0;
+    els.resultsEmpty.hidden = groups.length + found.length > 0;
     els.results.hidden = false;
     els.page.hidden = true;
   }
+
+  /** 검색에 함께 나오는 할 일 묶음: 남은 일 먼저, MAX_FOUND건까지 */
+  function todoGroup(found, terms) {
+    const li = document.createElement('li');
+    li.className = 'jr-result';
+    const head = document.createElement('p');
+    head.className = 'jr-result-date jr-result-todos';
+    head.textContent = `✅ 할 일 ${found.length}건` + (found.length > MAX_FOUND ? ` 중 ${MAX_FOUND}건` : '');
+    const list = document.createElement('ul');
+    list.className = 'jr-result-blocks';
+    for (const todo of Core.sortByDue(found).slice(0, MAX_FOUND)) {
+      const due = todo.dueDate ? ` · ${Core.formatDateLong(todo.dueDate).replace(/^\d+년 /, '')}${todo.dueTime ? ' ' + todo.dueTime : ''}` : '';
+      const item = resultLine('', { id: todo.id, type: 'todo', checked: todo.completed, text: todo.title + due }, terms);
+      item.firstElementChild.dataset.todo = todo.id;
+      list.append(item);
+    }
+    li.append(head, list);
+    return li;
+  }
+
+  /** 할 일 화면의 검색: 같은 검색어로 찾은 노트를 할 일 아래에 보여 주고 건수를 돌려준다. */
+  function renderFound(terms) {
+    const groups = terms.length ? N.searchNotes(notes, terms) : [];
+    els.found.hidden = groups.length === 0;
+    els.foundTitle.textContent = `노트 ${groups.length}건` + (groups.length > MAX_FOUND ? ` 중 ${MAX_FOUND}건` : '');
+    els.foundList.replaceChildren(...groups.slice(0, MAX_FOUND).map(({ note, blocks: list }) =>
+      resultGroup(NOTE_PREFIX + note.id, '#/notes/' + encodeURIComponent(note.id), noteHead(note), list.slice(0, 3), terms)));
+    return groups.length;
+  }
+
+  window.TodoNotes = Object.freeze({ renderFound });
 
   function openFromResult(target, blockId) {
     closeResults(false);
@@ -1219,7 +1442,13 @@
       go(target);
       onRoute();
     }
-    requestAnimationFrame(() => {
+    let frames = 30; // 할 일 화면에서 왔으면 노트 화면이 보일 때까지 기다린다
+    const show = () => {
+      if (els.root.hidden && frames > 0) {
+        frames -= 1;
+        requestAnimationFrame(show);
+        return;
+      }
       if (!blockId) {
         els.ntTitle.focus({ preventScroll: true });
         return;
@@ -1233,7 +1462,8 @@
         row.classList.add('flash');
         setTimeout(() => row.classList.remove('flash'), 1600);
       }
-    });
+    };
+    requestAnimationFrame(show);
   }
 
   // ---------------------------------------------------------------- 편집 동작
@@ -1255,43 +1485,63 @@
       structural({ id, offset: 0 });
       return;
     }
-    const nextType = J.typeAfterSplit(block.type);
+    // 토글 안쪽 마지막의 빈 줄에서 Enter → 토글 밖으로
+    if (block.inside && block.type === 'text' && text === '' && !blocks[index + 1]?.inside) {
+      blocks = J.takeOutside(blocks, index);
+      structural({ id, offset: 0 });
+      return;
+    }
+    const slot = slotAfter(index);
+    const nextType = block.toggle && !slot.inside ? 'toggle' : J.typeAfterSplit(J.kindOf(block));
     if (sel.start === 0 && sel.end === 0 && text !== '') {
       // 맨 앞에서 Enter → 위에 빈 블록을 넣고 커서는 그대로
-      blocks.splice(index, 0, J.createBlock(J.isHeading(block.type) ? 'text' : nextType));
+      blocks.splice(index, 0, J.createBlock(J.isHeading(block.type) || block.toggle ? 'text' : nextType, '', { inside: block.inside }));
       structural({ id, offset: 0 });
       return;
     }
     blocks[index] = { ...block, text: before };
-    const created = J.createBlock(nextType, after);
-    blocks.splice(index + 1, 0, created);
+    const created = J.createBlock(nextType, after, { inside: slot.inside });
+    blocks.splice(slot.at, 0, created);
     structural({ id: created.id, offset: 0 });
   }
 
   function removeBlock(index, focusDirection = -1) {
     const [removed] = blocks.splice(index, 1);
     if (!blocks.length) blocks.push(J.createBlock('text'));
-    const target = blocks[Math.max(0, Math.min(blocks.length - 1, focusDirection < 0 ? index - 1 : index))];
+    let at = Math.max(0, Math.min(blocks.length - 1, focusDirection < 0 ? index - 1 : index));
+    const head = J.toggleOf(blocks, at);
+    if (head !== -1 && head !== index && isFoldedAt(head)) at = head; // 접힌 토글 아래를 지우면 그 토글 제목으로
+    const target = blocks[at];
     structural({ id: target.id, offset: focusDirection < 0 ? 'end' : 0 });
     return removed;
   }
 
   function moveBy(index, delta) {
-    const to = index + delta;
-    if (to < 0 || to >= blocks.length) return;
-    const el = textElOf(blocks[index].id);
+    const block = blocks[index];
+    let before;
+    if (delta < 0) {
+      if (index === 0) return;
+      const head = J.toggleOf(blocks, index - 1);
+      before = head !== -1 && (block.toggle || isFoldedAt(head)) ? head : index - 1;
+    } else {
+      const next = J.unitEnd(blocks, index);
+      if (next >= blocks.length) return;
+      before = block.toggle || (blocks[next].toggle && isFoldedAt(next)) ? J.unitEnd(blocks, next) : next + 1;
+    }
+    const el = textElOf(block.id);
     const offset = el ? caretOffset(el) : 'end';
-    const id = blocks[index].id;
-    blocks = J.moveBlock(blocks, index, to);
-    structural({ id, offset });
+    const moved = J.moveTo(blocks, index, before);
+    if (moved === blocks) return;
+    blocks = moved;
+    structural({ id: block.id, offset });
   }
 
   function convertTo(index, type, { focus = true } = {}) {
     const block = blocks[index];
     if (type === 'divider') {
       // 구분선으로 바꾸면 글은 아래 새 텍스트 블록으로
-      const divider = J.createBlock('divider', '', { id: block.id });
-      const rest = J.createBlock('text', block.text);
+      const divider = J.createBlock('divider', '', { id: block.id, inside: block.inside });
+      const rest = J.createBlock('text', block.text, { inside: block.inside });
       blocks.splice(index, 1, divider, rest);
       structural(focus ? { id: rest.id, offset: 0 } : null);
       return;
@@ -1300,23 +1550,18 @@
     structural(focus ? { id: block.id, offset: 'end' } : null);
   }
 
-  function insertAfter(index, type) {
-    const created = J.createBlock(type);
-    blocks.splice(index + 1, 0, created);
-    if (type === 'divider') {
-      const rest = J.createBlock('text');
-      blocks.splice(index + 2, 0, rest);
-      structural({ id: rest.id, offset: 0 });
-    } else {
-      structural({ id: created.id, offset: 0 });
-    }
+  function insertAfter(index, type, { at, inside } = slotAfter(index)) {
+    const created = J.createBlock(type, '', { inside });
+    const added = type === 'divider' ? [created, J.createBlock('text', '', { inside })] : [created];
+    blocks.splice(at, 0, ...added);
+    structural({ id: added[added.length - 1].id, offset: 0 });
   }
 
   function duplicate(index) {
-    const block = blocks[index];
-    const copy = J.createBlock(block.type, block.text, { checked: block.checked });
-    blocks.splice(index + 1, 0, copy);
-    structural({ id: copy.id, offset: 'end' });
+    const end = J.unitEnd(blocks, index);
+    const copies = blocks.slice(index, end).map((b) => J.createBlock(J.kindOf(b), b.text, { checked: b.checked, inside: b.inside }));
+    blocks.splice(end, 0, ...copies);
+    structural({ id: copies[0].id, offset: 'end' });
   }
 
   // ---- 입력
@@ -1418,6 +1663,17 @@
       return;
     }
 
+    if (event.key === 'Tab' && !mod && !event.altKey) {
+      const next = event.shiftKey ? J.takeOutside(blocks, index) : J.putInside(blocks, index);
+      if (next !== blocks) {
+        event.preventDefault();
+        const offset = caretOffset(target);
+        blocks = next;
+        structural({ id: block.id, offset });
+      }
+      return;
+    }
+
     const sel = selectionOffsets(target);
     if (!sel || !sel.collapsed || mod || event.altKey || event.shiftKey) return;
     const text = readText(target);
@@ -1429,7 +1685,8 @@
         structural({ id: block.id, offset: 0 });
       } else if (index > 0) {
         const prev = blocks[index - 1];
-        if (!J.isEditable(prev.type)) {
+        if (text === '' && rowOf(prev.id)?.hidden) removeBlock(index); // 접힌 토글 아래의 빈 줄이면 토글 제목으로 간다
+        else if (!J.isEditable(prev.type)) {
           blocks.splice(index - 1, 1);
           structural({ id: block.id, offset: 0 });
         } else {
@@ -1445,6 +1702,7 @@
     }
     if (event.key === 'Delete' && sel.start === text.length && index < blocks.length - 1) {
       event.preventDefault();
+      if (rowOf(blocks[index + 1].id)?.hidden) return setFolded(block.id, false); // 접힌 내용이 모르게 합쳐지지 않도록 먼저 펼친다
       const next = blocks[index + 1];
       if (!J.isEditable(next.type)) {
         blocks.splice(index + 1, 1);
@@ -1526,19 +1784,20 @@
     }
     // 여러 줄: 줄마다 블록으로(‘- ’, ‘# ’ 같은 표기는 블록 종류로)
     const { block, index } = found;
+    const { at, inside } = slotAfter(index);
     const text = readText(el);
     const sel = selectionOffsets(el) || { start: text.length, end: text.length };
     const after = text.slice(sel.end);
     blocks[index] = { ...block, text: text.slice(0, sel.start) + lines[0] };
     const created = lines.slice(1).map((line) => {
       const shortcut = J.detectShortcut(line);
-      return shortcut ? J.createBlock(shortcut.type, shortcut.text) : J.createBlock('text', line);
+      return J.createBlock(shortcut ? shortcut.type : 'text', shortcut ? shortcut.text : line, { inside });
     });
     let last = created[created.length - 1];
     const lastLength = last.text.length;
     if (J.isEditable(last.type)) last.text += after;
-    else if (after) created.push((last = J.createBlock('text', after)));
-    blocks.splice(index + 1, 0, ...created);
+    else if (after) created.push((last = J.createBlock('text', after, { inside })));
+    blocks.splice(at, 0, ...created);
     structural({ id: last.id, offset: J.isEditable(last.type) ? Math.min(lastLength, last.text.length) : 'end' });
   }
 
@@ -1549,7 +1808,11 @@
     row?.classList.toggle('checked', checked);
     const box = row?.querySelector('.jr-check');
     if (box) box.checked = checked;
+    if (row) updateLink(row, blocks[index]);
     persist();
+    if (linkedTodo(block)) {
+      App.update((todos) => (todos.find((t) => t.id === block.todoId).completed === checked ? todos : Core.toggleTodo(todos, block.todoId)));
+    }
   }
 
   function onChange(event) {
@@ -1564,13 +1827,24 @@
       // 페이지 아래 빈 곳을 누르면 마지막 블록(또는 새 블록)으로
       if (event.target === els.blocks && blocks) {
         const last = blocks[blocks.length - 1];
-        if (last && J.isEditable(last.type) && last.text === '') focusBlock(last.id, 0);
-        else insertAfter(blocks.length - 1, 'text');
+        if (last && !last.inside && !last.toggle && J.isEditable(last.type) && last.text === '') focusBlock(last.id, 0);
+        else insertAfter(blocks.length - 1, 'text', { at: blocks.length, inside: false });
       }
       return;
     }
     const found = blockOfEl(button);
     if (!found) return;
+    if (button.classList.contains('jr-fold')) {
+      setFolded(found.block.id, !folded.has(found.block.id));
+      return;
+    }
+    if (button.classList.contains('jr-todo-link')) {
+      const todo = linkedTodo(found.block);
+      flush();
+      if (todo) App.reveal(todo.id);
+      else if (!isLocked()) openSendTodo(found.block);
+      return;
+    }
     if (button.classList.contains('jr-handle') && event.detail === 0) {
       openMenu(found.block.id, button); // 키보드로 누른 경우(마우스는 pointerup에서 처리)
     }
@@ -1707,11 +1981,13 @@
     const block = blocks[index];
     const items = [];
     for (const command of J.COMMANDS) {
-      if (command.type === block.type) continue;
+      if (command.type === J.kindOf(block)) continue;
       items.push({ ...command, action: 'convert' });
     }
     if (index > 0) items.push({ action: 'up', icon: '↑', label: '위로 옮기기', hint: 'Alt+↑' });
     if (index < blocks.length - 1) items.push({ action: 'down', icon: '↓', label: '아래로 옮기기', hint: 'Alt+↓' });
+    if (block.inside) items.push({ action: 'out', icon: '⇤', label: '토글 밖으로', hint: 'Shift+Tab' });
+    else if (J.putInside(blocks, index) !== blocks) items.push({ action: 'into', icon: '⇥', label: '토글 안으로', hint: 'Tab' });
     items.push({ action: 'duplicate', icon: '⧉', label: '복제' });
     items.push({ action: 'delete', icon: '🗑', label: '삭제', danger: true });
     menu = { id, items, index: 0, anchor };
@@ -1752,6 +2028,11 @@
       case 'convert': convertTo(index, item.type); break;
       case 'up': moveBy(index, -1); break;
       case 'down': moveBy(index, 1); break;
+      case 'into':
+      case 'out':
+        blocks = item.action === 'into' ? J.putInside(blocks, index) : J.takeOutside(blocks, index);
+        structural({ id, offset: 'end' });
+        break;
       case 'duplicate': duplicate(index); break;
       case 'delete': removeBlock(index); break;
     }
@@ -1821,7 +2102,7 @@
       drag.line.className = 'jr-drop-line';
       els.blocks.append(drag.line);
     }
-    const rows = Array.from(els.blocks.querySelectorAll('.jr-block'));
+    const rows = Array.from(els.blocks.querySelectorAll('.jr-block:not([hidden])'));
     let slot = rows.length;
     for (let i = 0; i < rows.length; i += 1) {
       const rect = rows[i].getBoundingClientRect();
@@ -1830,7 +2111,7 @@
         break;
       }
     }
-    drag.to = slot;
+    drag.to = slot < rows.length ? indexOfId(rows[slot].dataset.id) : blocks.length;
     const box = els.blocks.getBoundingClientRect();
     const y = slot < rows.length ? rows[slot].getBoundingClientRect().top : rows[rows.length - 1].getBoundingClientRect().bottom;
     drag.line.style.top = y - box.top - 1 + 'px';
@@ -1853,9 +2134,9 @@
     }
     const from = indexOfId(id);
     if (from === -1 || to === null) return;
-    const target = to > from ? to - 1 : to;
-    if (target === from) return;
-    blocks = J.moveBlock(blocks, from, target);
+    const next = J.moveTo(blocks, from, to);
+    if (next === blocks) return;
+    blocks = next;
     structural({ id, offset: 'end' });
   }
 
@@ -1951,15 +2232,18 @@
     els.search.value = '';
     closeResults(true);
   });
-  els.resultsList.addEventListener('click', (event) => {
+  function onResultClick(event) {
     const line = event.target.closest('.jr-result-line');
-    const head = event.target.closest('.jr-result-date');
-    if (line) openFromResult(line.dataset.target, line.dataset.id);
+    const head = event.target.closest('a.jr-result-date');
+    if (line && line.dataset.todo) App.reveal(line.dataset.todo);
+    else if (line) openFromResult(line.dataset.target, line.dataset.id);
     else if (head) {
       event.preventDefault();
       openFromResult(head.dataset.target, null);
     }
-  });
+  }
+  els.resultsList.addEventListener('click', onResultClick);
+  els.foundList.addEventListener('click', onResultClick);
 
 
   // ---- 전체 선택 · 복사
@@ -1984,15 +2268,17 @@
     event.preventDefault();
     flush();
     const bookId = notes.notebooks[noteFilter] ? noteFilter : null;
-    const result = N.createNote(notes, { title: els.ntNewTitle.value, notebookId: bookId, tags: noteTag ? [noteTag] : [] });
+    const form = N.fromTemplate(notes, els.ntNewTemplate.value, els.ntNewTitle.value, App.getToday()) || { title: els.ntNewTitle.value, tags: [] };
+    const result = N.createNote(notes, { ...form, notebookId: bookId, tags: [...form.tags, ...(noteTag ? [noteTag] : [])] });
     notes = result.store;
     saveNotes();
     const named = Boolean(result.note.title);
     els.ntNewTitle.value = '';
+    els.ntNewTemplate.value = '';
     go(NOTE_PREFIX + result.note.id);
     onRoute(); // 주소 바뀜 알림을 기다리지 않고 바로 연다(아래에서 새 노트에 포커스)
     // 이름을 넣었으면 바로 본문에, 아니면 제목부터
-    if (named && blocks && blocks.length) focusBlock(blocks[0].id, 0);
+    if (named && blocks && blocks.length) focusBlock(blocks[0].id, 'end');
     else els.ntTitle.focus();
     setStatus('노트를 만들었어요');
   });
@@ -2017,6 +2303,23 @@
     const note = openNote();
     if (note) updateOpenNote({ pinned: !note.pinned });
   });
+  els.ntTemplate.addEventListener('click', () => {
+    const note = openNote();
+    if (!note) return;
+    updateOpenNote({ template: !note.template });
+    setStatus(note.template ? '양식에서 뺐어요' : '새 노트를 만들 때 ‘내 양식’에서 고를 수 있어요');
+  });
+  els.tdForm.addEventListener('submit', (event) => {
+    if (event.submitter && event.submitter.value === 'cancel') return;
+    event.preventDefault();
+    if (!els.tdTitle.value.trim()) {
+      els.tdTitle.focus();
+      return;
+    }
+    els.tdDialog.close();
+    sendTodo();
+  });
+  App.onChange(onTodosChange);
   els.ntLock.addEventListener('click', () => {
     if (!openNote()) return;
     flush(); // 고치던 내용을 저장한 다음 잠근다

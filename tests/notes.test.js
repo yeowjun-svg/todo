@@ -245,6 +245,32 @@
       },
     });
 
+  test('양식: 기본 네 가지로 새 노트, 제목은 날짜와 요일', () => {
+    const store = N.emptyStore();
+    assertEqual(N.templateList(store).basic.map((t) => t.name), ['일간회의', '주간회의', '업체회의', '부적합 보고']);
+    for (const { key, name } of N.templateList(store).basic) {
+      const form = N.fromTemplate(store, key, '', '2026-12-24');
+      assertEqual(form.title, `2026-12-24 (목) ${name}`);
+      assert(form.blocks.length > 5 && form.blocks.some((b) => b.type === 'todo'), name);
+    }
+    assertEqual(N.fromTemplate(store, 'basic:daily', ' 내 제목 ', '2026-12-24').title, '내 제목');
+    assertEqual([N.fromTemplate(store, '', '', '2026-12-24'), N.fromTemplate(store, 'note:없음', '', '2026-12-24')], [null, null]);
+  });
+
+  test('양식: 내 노트를 양식으로 — 체크와 할 일 연결은 뺀다', () => {
+    const made = N.createNote(N.emptyStore(), { title: '점검표', tags: ['설비'], blocks: [J.createBlock('todo', '전원', { checked: true, todoId: 't1' })], now: 10 });
+    const id = made.note.id;
+    assertEqual(N.templateList(made.store).mine, []);
+    const store = N.sanitizeStore(JSON.parse(JSON.stringify(N.updateNote(made.store, id, { template: true }, 20))));
+    assertEqual([store.notes[id].template, store.notes[id].updatedAt], [true, 10]);
+    assertEqual(N.templateList(store).mine, [{ key: 'note:' + id, name: '점검표' }]);
+    const form = N.fromTemplate(store, 'note:' + id, '', '2026-12-24');
+    const [b] = form.blocks;
+    assertEqual([form.title, form.tags, b.text, b.checked, b.todoId], ['2026-12-24 (목) 점검표', ['설비'], '전원', false, null]);
+    assert(b.id !== store.notes[id].blocks[0].id, '새 블록 id');
+    assert(!('template' in N.updateNote(store, id, { template: false }).notes[id]), '빼면 칸도 없어진다');
+  });
+
   test('잠금: 고치기·지우기를 막고, 고정·잠금 풀기는 된다', () => {
     const { store: s0, note } = N.createNote(N.emptyStore(), { title: '중요', blocks: [J.createBlock('text', '본문')], now: 10 });
     assert(!('locked' in N.sanitizeStore(s0).notes[note.id]), '잠그지 않으면 칸이 없다(동기화 해시 유지)');

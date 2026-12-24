@@ -84,12 +84,42 @@
     assertEqual(Array.from(J.numberLabels(blocks).entries()), [[0, 1], [1, 2], [3, 1]]);
   });
 
-  test('moveBlock: 순서 바꾸기, 범위 밖이면 그대로', () => {
-    const blocks = [block('text', 'a'), block('text', 'b'), block('text', 'c')];
-    assertEqual(J.moveBlock(blocks, 0, 2).map((b) => b.text), ['b', 'c', 'a']);
-    assertEqual(J.moveBlock(blocks, 2, 0).map((b) => b.text), ['c', 'a', 'b']);
-    assert(J.moveBlock(blocks, 1, 1) === blocks);
-    assert(J.moveBlock(blocks, 0, 5) === blocks);
+  const tree = (blocks) => blocks.map((b) => (b.toggle ? '>' : b.inside ? '.' : '') + b.text).join(' ');
+  const make = (text) => text.split(' ').map((t) =>
+    (t[0] === '>' ? J.createBlock('toggle', t.slice(1)) : t[0] === '.' ? J.createBlock('text', t.slice(1), { inside: true }) : J.createBlock('text', t)));
+
+  test('moveTo: 순서 바꾸기, 제자리·범위 밖이면 그대로', () => {
+    const blocks = make('a b c');
+    assertEqual([tree(J.moveTo(blocks, 0, 3)), tree(J.moveTo(blocks, 2, 0))], ['b c a', 'c a b']);
+    assert(J.moveTo(blocks, 1, 1) === blocks && J.moveTo(blocks, 1, 2) === blocks && J.moveTo(blocks, 0, 5) === blocks);
+  });
+
+  test('토글: 글머리 기호로 저장하고, 안쪽 내용과 함께 옮긴다', () => {
+    const t = J.createBlock('toggle', 'x');
+    assertEqual([t.type, t.toggle, J.kindOf(t)], ['bullet', true, 'toggle']);
+    assert(!('toggle' in J.createBlock('bullet', 'x')) && !('inside' in J.createBlock('text', 'x')), '아니면 칸이 없다');
+    const blocks = make('a >t .1 .2 b >u .3');
+    assertEqual(tree(J.sanitizeBlocks(JSON.parse(JSON.stringify(blocks)))), 'a >t .1 .2 b >u .3');
+    assertEqual(tree(J.moveTo(blocks, 1, 0)), '>t .1 .2 a b >u .3');
+    assertEqual(tree(J.moveTo(blocks, 1, 6)), 'a b >u .3 >t .1 .2', '다른 토글 안쪽에 놓으면 그 뒤로');
+    assertEqual(tree(J.moveTo(blocks, 5, 3)), 'a >u .3 >t .1 .2 b');
+    assertEqual(tree(J.moveTo(blocks, 0, 3)), '>t .1 .a .2 b >u .3', '사이에 놓으면 안쪽으로');
+    assertEqual(tree(J.moveTo(blocks, 3, 5)), 'a >t .1 b 2 >u .3', '밖에 놓으면 밖으로');
+    assertEqual(tree(J.moveTo(blocks, 2, 1)), 'a 1 >t .2 b >u .3');
+  });
+
+  test('토글: 넣고 빼기 · 숨기기 · 종류 바꾸기 · 글로 바꾸기', () => {
+    const blocks = make('>t .1 .2 b');
+    assertEqual(tree(J.putInside(blocks, 3)), '>t .1 .2 .b');
+    assertEqual(tree(J.takeOutside(blocks, 1)), '>t .2 1 b');
+    assert(J.putInside(make('a b'), 1).every((b) => !b.inside));
+    assertEqual(J.hiddenIds(blocks, new Set([blocks[0].id])).size, 2);
+    assertEqual(J.hiddenIds(blocks, new Set()).size, 0);
+    const plain = J.convertBlock(blocks[0], 'text');
+    assertEqual(tree(J.fixInside([plain, ...blocks.slice(1)])), 't 1 2 b', '토글이 없어지면 안쪽 글은 밖에 남는다');
+    assertEqual(J.convertBlock(blocks[1], 'todo').inside, true);
+    assertEqual(J.blocksToText(blocks), '• t\n\n  1\n\n  2\n\nb');
+    assertEqual(J.detectShortcut('>> 접기'), { type: 'toggle', text: '접기' });
   });
 
   // ---------------------------------------------------------------- 예전 일기 읽기

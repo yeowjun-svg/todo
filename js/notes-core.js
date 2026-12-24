@@ -71,6 +71,7 @@
       blocks: blocks.length ? blocks : [J.createBlock('text')],
       createdAt: time(value.createdAt),
       updatedAt: time(value.updatedAt),
+      ...(value.template === true ? { template: true } : {}), // 새 노트의 양식으로 쓰는 노트
       ...(value.locked === true ? { locked: true } : {}), // 잠근 노트에만 있는 칸(없는 노트의 동기화 해시를 바꾸지 않게)
     };
   }
@@ -227,9 +228,9 @@
   }
 
   /**
-   * 노트를 고친다. patch: { title, notebookId, tags, pinned, locked, blocks } 중 일부.
-   * 잠긴 노트는 제목·태그·본문을 바꾸지 않는다(고정·노트북 옮기기·잠금 풀기는 된다).
-   * 고정·잠금만 바꾸면 고친 시각은 그대로 둔다.
+   * 노트를 고친다. patch: { title, notebookId, tags, pinned, locked, template, blocks } 중 일부.
+   * 잠긴 노트는 제목·태그·본문을 바꾸지 않는다(고정·양식·노트북 옮기기·잠금 풀기는 된다).
+   * 고정·잠금·양식만 바꾸면 고친 시각은 그대로 둔다.
    * 바뀐 것이 없으면 원래 저장소를 그대로 돌려준다.
    */
   function updateNote(store, id, changes, now = Date.now()) {
@@ -244,6 +245,8 @@
     if ('pinned' in patch) next.pinned = patch.pinned === true;
     if (patch.locked === true) next.locked = true;
     else if ('locked' in patch) delete next.locked;
+    if (patch.template === true) next.template = true;
+    else if ('template' in patch) delete next.template;
     if ('journalDate' in patch) next.journalDate = Core.normalizeDueDate(patch.journalDate);
     if ('upnoteId' in patch) next.upnoteId = cleanUpnoteId(patch.upnoteId);
     if ('upnoteSentAt' in patch) next.upnoteSentAt = Number.isFinite(patch.upnoteSentAt) ? patch.upnoteSentAt : null;
@@ -254,7 +257,7 @@
     const same = ['title', 'notebookId', 'journalDate', 'upnoteId', 'upnoteSentAt'].every((k) => next[k] === note[k]) &&
       JSON.stringify(next.tags) === JSON.stringify(note.tags) &&
       JSON.stringify(next.blocks) === JSON.stringify(note.blocks);
-    if (same && next.pinned === note.pinned && next.locked === note.locked) return store;
+    if (same && ['pinned', 'locked', 'template'].every((k) => next[k] === note[k])) return store;
     if (!same) next.updatedAt = now;
     return { ...store, notes: { ...store.notes, [id]: next } };
   }
@@ -338,6 +341,76 @@
       }
     }
     return Array.from(map.values()).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'ko'));
+  }
+
+  // ---------------------------------------------------------------- 양식(템플릿)
+
+  const T = (type, text = '') => [type, text];
+  /** 기본 양식: [블록 종류, 글] */
+  const TEMPLATES = Object.freeze([
+    { id: 'daily', name: '일간회의', blocks: [
+      T('bullet', '참석자: '),
+      T('h2', '어제 한 일'), T('bullet'),
+      T('h2', '오늘 할 일'), T('todo'),
+      T('h2', '이슈 · 요청 사항'), T('bullet'),
+      T('h2', '결정 사항'), T('bullet'),
+    ] },
+    { id: 'weekly', name: '주간회의', blocks: [
+      T('bullet', '참석자: '),
+      T('h2', '지난주 실적'), T('bullet'),
+      T('h2', '이번 주 계획'), T('bullet'),
+      T('h2', '이슈 · 지연'), T('bullet'),
+      T('h2', '협조 요청'), T('bullet'),
+      T('h2', '결정 사항'), T('bullet'),
+      T('h2', '할 일'), T('todo'),
+    ] },
+    { id: 'partner', name: '업체회의', blocks: [
+      T('bullet', '업체명 / 담당자: '), T('bullet', '일시 / 장소: '), T('bullet', '참석자: '),
+      T('h2', '회의 목적'), T('bullet'),
+      T('h2', '논의 내용'), T('bullet'),
+      T('h2', '합의 · 결정 사항'), T('bullet'),
+      T('h2', '업체 요청 사항'), T('bullet'),
+      T('h2', '우리 할 일'), T('todo'),
+      T('h2', '다음 일정'), T('bullet'),
+    ] },
+    { id: 'ncr', name: '부적합 보고', blocks: [
+      T('bullet', '발생일 / 발견 공정: '), T('bullet', '품명 / 품번: '), T('bullet', '업체: '),
+      T('bullet', '수량(부적합 / 검사): '),
+      T('h2', '부적합 내용'), T('bullet', '기준: '), T('bullet', '실제: '),
+      T('h2', '즉시 조치'), T('todo', '부적합품 격리 · 식별'), T('todo', '재고 · 재공 선별'),
+      T('h2', '원인 분석'), T('bullet', '발생 원인: '), T('bullet', '유출 원인: '),
+      T('h2', '재발 방지 대책'), T('todo'),
+      T('h2', '유효성 확인'), T('bullet', '확인 방법 / 결과: '),
+    ] },
+  ]);
+
+  /** 고를 수 있는 양식: 기본 양식과, 양식으로 쓰기로 한 내 노트(이름순). [{ key, name }] */
+  function templateList(store) {
+    return {
+      basic: TEMPLATES.map((t) => ({ key: 'basic:' + t.id, name: t.name })),
+      mine: Object.values(store.notes)
+        .filter((n) => n.template)
+        .map((n) => ({ key: 'note:' + n.id, name: displayTitle(n) }))
+        .sort((a, b) => a.name.localeCompare(b.name, 'ko')),
+    };
+  }
+
+  /**
+   * 양식으로 만들 새 노트의 내용(createNote에 넣을 값). 제목을 안 쓰면 '2026-12-24 (목) 일간회의'.
+   * 내 노트에서 가져올 때 체크와 할 일 연결은 빼고 새 블록으로 만든다. 없는 양식이면 null.
+   */
+  function fromTemplate(store, key, title, today) {
+    const [kind, id] = [String(key).slice(0, String(key).indexOf(':')), String(key).slice(String(key).indexOf(':') + 1)];
+    const basic = kind === 'basic' ? TEMPLATES.find((t) => t.id === id) : null;
+    const note = kind === 'note' ? store.notes[id] : null;
+    if (!basic && !note) return null;
+    const list = basic ? basic.blocks : note.blocks.map((b) => [J.kindOf(b), b.text, b.inside]);
+    const day = Core.formatDateLong(today).slice(-2, -1);
+    return {
+      title: cleanTitle(title) || `${today} (${day}) ${basic ? basic.name : displayTitle(note)}`,
+      tags: basic ? [] : note.tags.slice(),
+      blocks: list.map(([type, text, inside]) => J.createBlock(type, text, { inside })),
+    };
   }
 
   // ---------------------------------------------------------------- 예전 일기 → 노트
@@ -433,6 +506,8 @@
     listNotes,
     counts,
     allTags,
+    templateList,
+    fromTemplate,
     pendingJournals,
     moveJournals,
     searchNotes,

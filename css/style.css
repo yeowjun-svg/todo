@@ -1537,6 +1537,7 @@ body:has(.todo.dragging) {
 
 .sort-toggle {
   display: inline-flex;
+  flex: none;
   gap: 2px;
   padding: 2px;
   border: 1px solid var(--border);
@@ -1545,6 +1546,7 @@ body:has(.todo.dragging) {
 }
 
 .sort-toggle button {
+  white-space: nowrap;
   padding: 3px 10px;
   border: 0;
   border-radius: 6px;
@@ -2137,6 +2139,63 @@ body[data-view="archive"] .hint {
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 500;
+}
+
+.todo-priority {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.todo-priority::before {
+  content: "↓ ";
+}
+
+.todo-priority[data-level="high"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.todo-priority[data-level="high"]::before {
+  content: "↑ ";
+}
+
+.todo.completed .todo-priority {
+  opacity: 0.6;
+}
+
+.found-notes {
+  margin-top: 16px;
+}
+
+.found-notes .jr-results-title {
+  margin-bottom: 10px;
+}
+
+body[data-view="notes"] .found-notes,
+body[data-view="report"] .found-notes {
+  display: none;
+}
+
+.jr-result-todos {
+  margin: 0;
+}
+
+.todo-note {
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.todo-note:hover {
+  background: var(--accent-soft);
 }
 
 .todo-memo::before {
@@ -4086,6 +4145,73 @@ body[data-view="report"] .layout > .page {
 .nt-item-pin[aria-pressed="true"] {
   opacity: 1;
   filter: none;
+}
+
+.nt-template-field {
+  margin-top: 8px;
+}
+
+.nt-template-field select {
+  flex: 1;
+  min-width: 0;
+}
+
+.nt-template-row {
+  margin: 0;
+}
+
+/* 토글 */
+.jr-block.inside {
+  margin-left: 24px;
+}
+
+.jr-fold {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 27px;
+  margin-left: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.jr-fold:hover {
+  background: var(--surface-muted);
+}
+
+.jr-fold svg {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+  transition: transform 0.15s;
+}
+
+.jr-fold[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+/* 할 일 블록 오른쪽 버튼 */
+.jr-todo-link {
+  flex: none;
+  margin-top: 2px;
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.jr-todo-link:hover,
+.jr-todo-link.is-linked {
+  color: var(--accent);
 }
 
 .nt-locked {

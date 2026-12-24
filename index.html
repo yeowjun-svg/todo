@@ -7,14 +7,14 @@
   <meta name="description" content="간단하고 빠른 할 일 관리 앱">
   <title>할 일</title>
   <!-- 앱 버전: scripts/bump-version.sh로만 바꾼다(아래 ?v= 값·화면 표시와 함께 바뀜) -->
-  <meta name="app-version" content="2026.12.24.0920">
+  <meta name="app-version" content="2026.12.24.0937">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230062ff'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <!-- 글꼴: Inter(본문)·Mona Sans(제목) + 한글용 Pretendard. 오프라인이면 시스템 글꼴로 대체된다. -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Mona+Sans:wght@500;600;700&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-  <link rel="stylesheet" href="css/style.css?v=2026.12.24.0920">
+  <link rel="stylesheet" href="css/style.css?v=2026.12.24.0937">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -146,8 +146,8 @@
            stroke-linecap="round" aria-hidden="true" focusable="false">
         <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
       </svg>
-      <label class="visually-hidden" for="search-input">할 일 검색</label>
-      <input class="search-input" id="search-input" type="search" placeholder="키워드로 검색 (제목·단계)"
+      <label class="visually-hidden" for="search-input">할 일·노트 검색</label>
+      <input class="search-input" id="search-input" type="search" placeholder="할 일·노트 검색"
              autocomplete="off" enterkeyhint="search">
       <kbd class="search-shortcut" aria-hidden="true">/</kbd>
       <button class="search-clear" id="search-clear" type="button" aria-label="검색어 지우기" hidden>
@@ -178,6 +178,7 @@
         <h2 class="list-title" id="list-title">전체</h2>
         <div class="sort-toggle" role="group" aria-label="정렬 방식">
           <button type="button" data-sort="due" aria-pressed="true">마감일순</button>
+          <button type="button" data-sort="priority" aria-pressed="false">우선순위</button>
           <button type="button" data-sort="manual" aria-pressed="false">직접 정렬</button>
         </div>
       </div>
@@ -231,6 +232,12 @@
       </div>
     </section>
 
+    <!-- 할 일 화면에서 검색할 때 함께 찾은 노트 -->
+    <section class="card jr-results found-notes" id="found-notes" aria-labelledby="found-notes-title" hidden>
+      <h2 class="jr-results-title" id="found-notes-title"></h2>
+      <ol class="jr-results-list" id="found-notes-list"></ol>
+    </section>
+
     <!-- 기록(노트): 목록 #/notes, 노트 하나 #/notes/<id> -->
     <section class="journal" id="journal" aria-label="노트" hidden>
       <p class="notice" id="jr-storage-warning" role="alert" hidden>
@@ -242,8 +249,8 @@
                stroke-linecap="round" aria-hidden="true" focusable="false">
             <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
           </svg>
-          <label class="visually-hidden" for="jr-search-input">노트 검색</label>
-          <input class="search-input" id="jr-search-input" type="search" placeholder="노트 검색 (제목·내용·#태그·노트북)"
+          <label class="visually-hidden" for="jr-search-input">노트·할 일 검색</label>
+          <input class="search-input" id="jr-search-input" type="search" placeholder="노트·할 일 검색 (제목·내용·#태그·노트북)"
                  autocomplete="off" enterkeyhint="search">
         </div>
       </div>
@@ -277,6 +284,7 @@
                 <button class="btn-tool nt-pin" id="nt-pin" type="button" aria-pressed="false">📌 맨 위에 고정</button>
                 <button class="btn-tool nt-pin" id="nt-lock" type="button" aria-pressed="false" title="잠그면 고치거나 삭제할 수 없어요">🔓 잠금</button>
               </div>
+              <p class="nt-template-row"><button class="btn-tool nt-pin" id="nt-template" type="button" aria-pressed="false" title="이 노트의 제목과 항목으로 새 노트를 만들 수 있어요">📄 양식으로 쓰기</button></p>
               <p class="nt-locked" id="nt-locked" hidden>🔒 잠긴 노트예요. 고치거나 삭제하려면 [잠김 · 풀기]를 눌러 주세요.</p>
               <!-- 업노트: 보내기 · 연결된 업노트 노트 열기 · 링크로 연결 -->
               <div class="nt-meta up-row">
@@ -352,6 +360,10 @@
                 <input id="nt-new-title" type="text" placeholder="노트 이름" maxlength="200" autocomplete="off" enterkeyhint="done">
                 <button class="btn-primary btn-compact" type="submit">만들기</button>
               </div>
+              <label class="nt-field nt-template-field">
+                <span>양식</span>
+                <select id="nt-new-template"></select>
+              </label>
               <p class="nt-new-where" id="nt-new-where"></p>
             </form>
             <h3 class="jr-side-title" id="nt-list-title">노트</h3>
@@ -433,7 +445,7 @@
 
     <p class="hint hint-pointer">더블클릭으로 수정 · 좌우로 끌어서 완료/미루기·삭제 · 위아래로 끌어서 순서 변경 (<kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd>)</p>
     <p class="hint hint-touch">오른쪽으로 밀면 완료 · 왼쪽으로 밀면 미루기·삭제 · 길게 눌러 끌면 순서 변경</p>
-    <p class="app-version">버전 <span id="app-version">2026.12.24.0920</span></p>
+    <p class="app-version">버전 <span id="app-version">2026.12.24.0937</span></p>
   </div>
 
   <!-- 오른쪽: 월 달력(마감일 기준) -->
@@ -477,6 +489,23 @@
       <div class="mt-dialog-actions">
         <button class="text-btn" value="cancel" id="mt-dialog-cancel">취소</button>
         <button class="btn-primary" value="ok" id="mt-dialog-ok">확인</button>
+      </div>
+    </form>
+  </dialog>
+  <!-- 노트의 할 일 블록 → 할 일 -->
+  <dialog class="mt-dialog up-dialog" id="td-dialog" aria-labelledby="td-dialog-title">
+    <form method="dialog" id="td-form">
+      <h2 class="mt-dialog-title" id="td-dialog-title">할 일로 보내기</h2>
+      <div class="up-fields">
+        <label class="nt-field"><span>할 일</span><input type="text" id="td-title" autocomplete="off" maxlength="200"></label>
+        <label class="nt-field"><span>날짜</span><input type="date" id="td-date"></label>
+        <label class="nt-field"><span>시간</span><input type="time" id="td-time"></label>
+      </div>
+      <p class="up-help" id="td-extra" hidden></p>
+      <p class="up-help">등록한 뒤에는 완료 체크가 노트와 할 일에서 함께 바뀌어요. 이름과 마감은 할 일에서 고쳐 주세요.</p>
+      <div class="mt-dialog-actions">
+        <button class="text-btn" value="cancel" formnovalidate>취소</button>
+        <button class="btn-primary" value="send">할 일에 등록</button>
       </div>
     </form>
   </dialog>
@@ -602,8 +631,10 @@
             <span class="todo-title"></span>
             <div class="todo-meta">
               <span class="todo-due" hidden></span>
+              <span class="todo-priority" hidden></span>
               <span class="todo-status" hidden>진행 중</span>
               <span class="todo-repeat" hidden></span>
+              <a class="todo-note" draggable="false" title="이 할 일을 적은 노트 열기" hidden>노트 ↗</a>
               <span class="todo-memo" hidden>메모</span>
               <span class="todo-assignee" hidden></span>
               <span class="todo-tags" hidden></span>
@@ -681,21 +712,21 @@
     </li>
   </template>
 
-  <script src="js/version.js?v=2026.12.24.0920"></script>
-  <script src="js/todo-core.js?v=2026.12.24.0920"></script>
-  <script src="js/docx-template.js?v=2026.12.24.0920"></script>
-  <script src="js/docx-export.js?v=2026.12.24.0920"></script>
-  <script src="js/journal-core.js?v=2026.12.24.0920"></script>
-  <script src="js/notes-core.js?v=2026.12.24.0920"></script>
-  <script src="js/upnote-core.js?v=2026.12.24.0920"></script>
-  <script src="js/work-core.js?v=2026.12.24.0920"></script>
-  <script src="js/app.js?v=2026.12.24.0920"></script>
-  <script src="js/journal.js?v=2026.12.24.0920"></script>
-  <script src="js/push.js?v=2026.12.24.0920"></script>
-  <script src="js/work.js?v=2026.12.24.0920"></script>
-  <script src="js/sync-config.js?v=2026.12.24.0920"></script>
-  <script src="js/sync-core.js?v=2026.12.24.0920"></script>
-  <script src="js/backup-core.js?v=2026.12.24.0920"></script>
-  <script src="js/sync.js?v=2026.12.24.0920"></script>
+  <script src="js/version.js?v=2026.12.24.0937"></script>
+  <script src="js/todo-core.js?v=2026.12.24.0937"></script>
+  <script src="js/docx-template.js?v=2026.12.24.0937"></script>
+  <script src="js/docx-export.js?v=2026.12.24.0937"></script>
+  <script src="js/journal-core.js?v=2026.12.24.0937"></script>
+  <script src="js/notes-core.js?v=2026.12.24.0937"></script>
+  <script src="js/upnote-core.js?v=2026.12.24.0937"></script>
+  <script src="js/work-core.js?v=2026.12.24.0937"></script>
+  <script src="js/app.js?v=2026.12.24.0937"></script>
+  <script src="js/journal.js?v=2026.12.24.0937"></script>
+  <script src="js/push.js?v=2026.12.24.0937"></script>
+  <script src="js/work.js?v=2026.12.24.0937"></script>
+  <script src="js/sync-config.js?v=2026.12.24.0937"></script>
+  <script src="js/sync-core.js?v=2026.12.24.0937"></script>
+  <script src="js/backup-core.js?v=2026.12.24.0937"></script>
+  <script src="js/sync.js?v=2026.12.24.0937"></script>
 </body>
 </html>
