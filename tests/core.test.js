@@ -407,6 +407,53 @@
     assertEqual(Core.moveTodo(todos, 'c', 'a', 'before').map((t) => t.id), ['c', 'a', 'b']);
   });
 
+  test('마감 시각: 추가 · 수정 · 검증, 시각이 없으면 필드도 없다', () => {
+    const plain = Core.addTodo([], 'a', { id: 'a', dueDate: TODAY });
+    assert(!('dueTime' in plain[0]), '시각 없음 → 필드 없음(동기화 해시 유지)');
+    assert(!('dueTime' in Core.sanitizeTodos(plain)[0]), '읽을 때도 만들지 않음');
+    let todos = Core.updateTodo(plain, 'a', { dueTime: '14:30' });
+    assertEqual(todos[0].dueTime, '14:30');
+    assert(Core.updateTodo(todos, 'a', { dueTime: '14:30' }) === todos, '같으면 그대로');
+    assertEqual(Core.updateTodo(todos, 'a', { title: 'b' })[0].dueTime, '14:30', '다른 필드만 고치면 유지');
+    assertEqual(Core.sanitizeTodos(todos)[0].dueTime, '14:30');
+    assertEqual(Core.postponeTodo(todos, 'a', TODAY)[0].dueTime, '14:30', '미뤄도 시각 유지');
+    assert(!('dueTime' in Core.updateTodo(todos, 'a', { dueTime: null })[0]), '시각만 지우기');
+    assert(!('dueTime' in Core.updateTodo(todos, 'a', { dueDate: null })[0]), '마감일을 지우면 시각도');
+    assert(!('dueTime' in Core.addTodo([], 'x', { dueTime: '10:00' })[0]), '마감일 없는 시각');
+    assertEqual(['24:00', '9:00', '12:60', '', null, '08:05:00'].map(Core.normalizeDueTime), [null, null, null, null, null, '08:05']);
+  });
+
+  test('마감 시각: 설명 · 정렬 · 반복 회차', () => {
+    const at = (date, now) => Core.describeDue(date, TODAY, false, { time: '14:00', now }).label;
+    assertEqual([at(TODAY, '13:00'), at(TODAY, '14:01'), at('2026-12-10'), at('2026-12-12'), at('2026-12-20'), at('2026-12-06')],
+      ['오늘 14:00', '오늘 14:00 지남', '내일 14:00', 'D-3 14:00', '12월 20일 14:00', '3일 지남']);
+    let todos = [];
+    for (const [id, time] of [['늦', '17:00'], ['없', null], ['이', '09:00']]) todos = Core.addTodo(todos, id, { id, dueDate: TODAY, dueTime: time });
+    assertEqual(Core.sortByDue(todos).map((t) => t.id), ['이', '늦', '없']);
+    assertEqual(Core.groupByDueDate(todos).get(TODAY).map((t) => t.id), ['이', '늦', '없']);
+    let r = Core.addTodo([], '회의', { id: 'r', dueDate: TODAY, dueTime: '10:00', repeat: 'weekly' });
+    r = Core.applyRepeats(Core.toggleTodo(r, 'r'), Date.now(), TODAY);
+    assertEqual([r[1].dueDate, r[1].dueTime], ['2026-12-16', '10:00']);
+  });
+
+  test('빠른 입력: 시각', () => {
+    const p = (text, now) => {
+      const r = Core.parseQuickInput(text, TODAY, now);
+      return [r.title, r.dueDate, r.dueTime];
+    };
+    assertEqual(p('내일 오후 3시 회의'), ['회의', '2026-12-10', '15:00']);
+    assertEqual(p('내일 14시 30분까지 보고서'), ['보고서', '2026-12-10', '14:30']);
+    assertEqual(p('내일 3시 반 회의'), ['회의', '2026-12-10', '15:30'], '1~6시는 오후');
+    assertEqual(p('내일 9시 회의'), ['회의', '2026-12-10', '09:00']);
+    assertEqual(p('오전 6시 운동', '05:00'), ['운동', TODAY, '06:00']);
+    assertEqual(p('9:30 점검', '10:00'), ['점검', '2026-12-10', '09:30'], '지난 시각이면 내일');
+    assertEqual(p('저녁 7시 약속', '10:00'), ['약속', TODAY, '19:00']);
+    assertEqual(p('오후 12시 점심', '10:00'), ['점심', TODAY, '12:00']);
+    assertEqual(p('정오까지 제출', '10:00'), ['제출', TODAY, '12:00']);
+    assertEqual(p('매주 월요일 10시 주간회의'), ['주간회의', '2026-12-14', '10:00']);
+    for (const text of ['25시 편의점', '3시간 교육', '밤 12시 마감', '2시~4시 교육']) assertEqual(p(text), [text, null, null]);
+  });
+
   test('sortByDue: 기한 지남 → 가까운 마감 → 마감 없음 → 완료, 같은 묶음은 기존 순서 유지', () => {
     const todos = [
       todo('n1', '마감 없음 1'),

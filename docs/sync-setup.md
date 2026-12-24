@@ -1,6 +1,6 @@
 # PC·휴대폰 동기화 설정 (Supabase)
 
-할 일·일기를 여러 기기에서 함께 쓰려면 한 번만 아래 설정을 하면 된다.
+할 일·노트를 여러 기기에서 함께 쓰려면 한 번만 아래 설정을 하면 된다.
 Supabase 무료 플랜으로 충분하다. 메뉴 이름은 Supabase 화면이 바뀌면 조금 다를 수 있다.
 
 ## 1. 프로젝트 만들기
@@ -13,7 +13,7 @@ Supabase 무료 플랜으로 충분하다. 메뉴 이름은 Supabase 화면이 �
 왼쪽 메뉴 **SQL Editor** → 새 쿼리에 아래를 그대로 붙여 넣고 **Run**.
 
 ```sql
--- 항목 하나(할 일 1개, 일기 하루치 …)가 한 줄이다.
+-- 항목 하나(할 일 1개, 노트 1건 …)가 한 줄이다.
 create sequence if not exists public.items_rev_seq;
 
 create table if not exists public.items (
@@ -180,6 +180,15 @@ where i.user_id = t.user_id and i.kind = t.kind and i.id = t.id and i.deleted;
 
 **오래된 휴지통 비우기**(선택, 가끔): `delete from public.items_trash where deleted_at < now() - interval '30 days';`
 
+## 8. 앱을 닫아 둬도 오는 마감 알림 (선택)
+
+1. [push-setup.sql](push-setup.sql)의 `push_call()` 안 주소를 내 Project URL로 바꾸고 **SQL Editor**에서 실행한다.
+2. `supabase/functions/push-due`를 Edge Function으로 배포한다. 이름은 `push-due`, **Verify JWT는 끈다**(DB만 아는 비밀 값으로 따로 확인한다).
+3. SQL Editor에서 `select private.push_call();`을 한 번 실행해 서버 키를 만든다.
+
+그다음 기기마다 앱에 로그인하고 브리핑의 [마감 알림]을 켠다. 비밀 값과 서버 키는 서버의 Vault 안에만 있다.
+매분 할 일의 마감을 읽어 보고, 알릴 것이 있을 때만 보낸다. 알림 글은 암호화돼 브라우저 회사의 푸시 서버(크롬은 구글)를 거친다.
+
 ## 동작 방식
 
 - 로그인하면 이 기기의 데이터와 서버 데이터를 항목별로 합친다(처음 로그인할 때 서로 없는 것은 모두 남는다).
@@ -188,5 +197,5 @@ where i.user_id = t.user_id and i.kind = t.kind and i.id = t.id and i.deleted;
 - 같은 항목을 두 기기에서 맞추기 전에 각각 고쳤다면, 나중에 맞춘 기기 쪽이 남는다.
 - **한꺼번에 지우기 확인** — 한 번에 5건 이상 지우거나 남은 항목을 모두 지우면, 서버에 올리기 전에 묻는다. [취소]하면 지우지 않고 서버의 내용으로 되돌린다. 앱이 화면에 보이지 않을 때는 묻지 않고 미뤘다가 다시 열 때 묻는다.
 - **저장 데이터가 지워졌을 때** — 앱이 열린 채로 브라우저의 사이트 데이터가 지워지면, 동기화를 멈추고 로그아웃 상태로 돌린다(서버에는 아무것도 보내지 않는다). 다시 로그인하면 서버의 내용을 받아 온다. 브라우저 캐시를 지울 때는 '캐시된 이미지 및 파일'만 고르고 '쿠키 및 사이트 데이터'는 빼는 것이 안전하다.
-  일기는 하루치, 할 일은 한 건이 한 항목이다.
+  할 일과 노트는 한 건이 한 항목이다.
 - 로그아웃해도 이 기기의 데이터는 지워지지 않는다.

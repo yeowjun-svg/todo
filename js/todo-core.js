@@ -13,13 +13,16 @@
  *   notes: string,  // 상세 메모(최대 MAX_NOTES_LENGTH자)
  *   doing: boolean,  // 진행 중 표시(완료면 항상 false). 상태: 미완(todo) / 진행(doing) / 완료(done)
  *   assignee: string,  // 담당자(예전 회의록 기능에서 옴, 최대 MAX_ASSIGNEE_LENGTH자)
- *   journalDate: string|null,  // 일기의 계획 블록에서 등록됐으면 그 일기 날짜 'YYYY-MM-DD'
+ *   dueTime?: string,  // 마감 시각 'HH:MM'(24시간). 마감일이 있고 시간을 정했을 때만 있는 필드
+ *   journalDate: string|null,  // 예전 일기 기능에서 등록된 할 일이면 그 일기 날짜(지금은 화면에 쓰지 않음)
  *   tags: string[],  // 프로젝트·분류 태그('#' 없이, 최대 MAX_TAGS개)
  *   repeat: null | { freq: 'daily'|'weekdays'|'weekly'|'biweekly'|'monthly', day?: 1~31 },  // 반복 규칙(day는 매월의 기준일)
  *   repeatNextId: string|null  // 반복 할 일을 완료해 만든 다음 회차의 id(완료를 풀면 그 회차를 거둬들인다)
  * }
  * 예전 버전의 회의 묶음(meetingId가 있던 할 일)은 읽을 때 일반 할 일로 바뀐다(sanitizeTodos).
  * dueDate는 로컬 날짜 'YYYY-MM-DD' 문자열(시간대 영향 없음)이며, 같은 형식끼리는 문자열 비교로 선후를 알 수 있다.
+ * dueTime은 시간이 없으면 필드 자체를 두지 않는다: 항상 null로 채우면 시간을 쓰지 않는 할 일까지 모두
+ * '바뀐 항목'이 되어(동기화는 항목 해시로 비교) 다른 기기에서 고친 내용을 덮어쓸 수 있다.
  */
 (function (global) {
   'use strict';
@@ -52,6 +55,38 @@
     const date = new Date(Date.UTC(y, m - 1, d));
     const valid = date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
     return valid ? match[0] : null;
+  }
+
+  /** 'HH:MM'(24시간) 형식의 올바른 시각이면 그대로, 아니면 null. '14:30:00'처럼 초가 붙으면 뗀다. */
+  function normalizeDueTime(value) {
+    if (typeof value !== 'string') return null;
+    const match = /^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d(?:\.\d+)?)?$/.exec(value.trim());
+    return match ? `${match[1]}:${match[2]}` : null;
+  }
+
+  /** 할 일에 마감 시각을 넣거나 뺀 사본. 마감일이 없으면 시각도 없다. */
+  function withDueTime(todo, dueTime) {
+    const { dueTime: _old, ...rest } = todo;
+    const time = rest.dueDate ? normalizeDueTime(dueTime) : null;
+    return time ? { ...rest, dueTime: time } : rest;
+  }
+
+  /** Date → 로컬 기준 'HH:MM'. */
+  function toTimeString(date) {
+    return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  }
+
+  /** 날짜 없이 시각만 정했을 때의 날짜: 오늘, 그 시각이 이미 지났으면 내일. */
+  function dateForTime(time, today, now) {
+    return now && time < now ? addDays(today, 1) : today;
+  }
+
+  /** 마감 빠른 순 비교: 날짜 → 시각(같은 날이면 시각을 정한 일이 먼저, 이른 시각부터). 둘 다 마감일이 있어야 한다. */
+  function compareDue(a, b) {
+    if (a.dueDate !== b.dueDate) return a.dueDate < b.dueDate ? -1 : 1;
+    const x = a.dueTime || '99:99';
+    const y = b.dueTime || '99:99';
+    return x === y ? 0 : x < y ? -1 : 1;
   }
 
   /** Date → 로컬 기준 'YYYY-MM-DD'. */
@@ -92,20 +127,23 @@
   /**
    * 마감일을 오늘 기준으로 설명한다.
    * tone: 'done'(완료됨) | 'overdue'(지남) | 'today' | 'soon'(1~6일 남음) | 'later'
+   * time('HH:MM')이 있으면 시각까지: '오늘 14:00' · '내일 14:00' · 'D-3 14:00'. now('HH:MM')를 주면 오늘 지난 시각은 '오늘 14:00 지남'.
    */
-  function describeDue(dueDate, today, completed = false) {
+  function describeDue(dueDate, today, completed = false, { time = null, now = null } = {}) {
     const { y, m, d } = dateParts(dueDate);
     const sameYear = y === dateParts(today).y;
-    const short = sameYear ? `${m}월 ${d}일` : `${y}년 ${m}월 ${d}일`;
+    const at = time ? ' ' + time : '';
+    const short = (sameYear ? `${m}월 ${d}일` : `${y}년 ${m}월 ${d}일`) + at;
     if (completed) return { label: short, tone: 'done' };
     const diff = daysBetween(today, dueDate);
     if (diff < 0) return { label: `${-diff}일 지남`, tone: 'overdue' };
-    if (diff === 0) return { label: '오늘 마감', tone: 'today' };
-    if (diff === 1) return { label: '내일 마감', tone: 'soon' };
-    if (diff < 7) return { label: `D-${diff}`, tone: 'soon' };
+    if (diff === 0) return { label: time ? `오늘${at}${now && now > time ? ' 지남' : ''}` : '오늘 마감', tone: 'today' };
+    if (diff === 1) return { label: time ? `내일${at}` : '내일 마감', tone: 'soon' };
+    if (diff < 7) return { label: `D-${diff}${at}`, tone: 'soon' };
     return { label: short, tone: 'later' };
   }
 
+  /** 기한 지남은 날짜 기준이다(오늘 마감은 시각이 지나도 '오늘'에 남고, 내일부터 기한 지남). */
   function isOverdue(todo, today) {
     return !todo.completed && todo.dueDate !== null && todo.dueDate < today;
   }
@@ -144,7 +182,7 @@
 
   /**
    * 새 할 일을 목록 맨 앞에 추가한다. 제목이 비어 있으면 원본을 돌려준다.
-   * options: { id, now, dueDate }
+   * options: { id, now, dueDate, dueTime, ... }
    */
   function addTodo(todos, title, options = {}) {
     const normalized = normalizeTitle(title);
@@ -169,7 +207,7 @@
       todo.completed = true;
       todo.completedAt = todo.createdAt;
     }
-    return [todo, ...todos];
+    return [withDueTime(todo, options.dueTime), ...todos];
   }
 
   /** id가 일치하는 항목에 update를 적용한다. 대상이 없거나 결과가 같으면 원본 유지. */
@@ -221,7 +259,7 @@
   }
 
   /**
-   * 제목·마감일을 바꾼다. changes에 없는 필드는 그대로 둔다.
+   * 제목·마감일·마감 시각 등을 바꾼다. changes에 없는 필드는 그대로 둔다. 마감일을 없애면 시각도 없어진다.
    * 제목이 주어졌는데 비어 있으면 해당 항목을 삭제한다. 마감일이 형식에 맞지 않으면 '마감 없음'(null).
    */
   function updateTodo(todos, id, changes) {
@@ -243,8 +281,9 @@
       } else if (p.dueDate && p.dueDate !== todo.dueDate && todo.repeat && todo.repeat.freq === 'monthly') {
         p.repeat = { freq: 'monthly', day: dateParts(p.dueDate).d }; // 매월 기준일을 새 마감일로
       }
-      const same = Object.keys(p).every((key) => sameValue(todo[key], p[key]));
-      return same ? todo : { ...todo, ...p };
+      const next = withDueTime({ ...todo, ...p }, 'dueTime' in changes ? changes.dueTime : todo.dueTime);
+      const same = Object.keys(p).every((key) => sameValue(todo[key], p[key])) && next.dueTime === todo.dueTime;
+      return same ? todo : next;
     });
   }
 
@@ -265,7 +304,7 @@
   }
 
   /**
-   * 마감일을 하루 미룬다. 기한이 지났거나 마감일이 없으면 '내일'로, 앞으로 남은 마감일은 +1일.
+   * 마감일을 하루 미룬다(시각은 그대로). 기한이 지났거나 마감일이 없으면 '내일'로, 앞으로 남은 마감일은 +1일.
    * 완료된 항목은 바꾸지 않는다.
    */
   function postponeTodo(todos, id, today) {
@@ -421,7 +460,7 @@
 
   /**
    * 반복 할 일 처리(상태를 바꾼 뒤 한 번 부른다):
-   *  - 완료됐는데 다음 회차가 없으면 다음 회차를 만들어 바로 아래에 넣는다(제목·메모·태그·담당자·단계 복사, 단계는 미완으로).
+   *  - 완료됐는데 다음 회차가 없으면 다음 회차를 만들어 바로 아래에 넣는다(제목·마감 시각·메모·태그·담당자·단계 복사, 단계는 미완으로).
    *  - 완료를 풀었는데 다음 회차가 있으면, 그 회차가 아직 끝나지 않았을 때 거둬들인다.
    * 바뀐 것이 없으면 원본 배열.
    */
@@ -433,7 +472,7 @@
     const mapped = todos.map((todo) => {
       if (!todo.repeat) return todo;
       if (todo.completed && !todo.repeatNextId) {
-        const copy = {
+        const copy = withDueTime({
           id: createId(),
           title: todo.title,
           completed: false,
@@ -448,7 +487,7 @@
           tags: (todo.tags || []).slice(),
           repeat: { ...todo.repeat },
           repeatNextId: null,
-        };
+        }, todo.dueTime);
         spawned.set(todo.id, copy);
         changed = true;
         return { ...todo, repeatNextId: copy.id };
@@ -496,17 +535,33 @@
   }
 
   /**
+   * 말로 쓴 시(時)를 24시간으로. 맞지 않으면 null.
+   * guess면 오전·오후를 안 쓴 1~6시를 오후로 본다('3시 회의'·'3:00' → 15시, '03:00'처럼 두 자리로 쓴 것은 그대로).
+   */
+  function toHour24(word, hour, guess) {
+    if (!word) return hour > 23 ? null : guess && hour >= 1 && hour <= 6 ? hour + 12 : hour;
+    if (hour > 12) return word === '오전' || word === '아침' || word === '새벽' || hour > 23 ? null : hour; // '오후 15시'
+    if (word === '오전' || word === '아침' || word === '새벽') return hour === 12 ? (word === '아침' ? null : 0) : hour;
+    if (word === '낮') return hour >= 1 && hour <= 5 ? hour + 12 : hour >= 10 ? hour : null;
+    if (word === '밤' && (hour === 12 || hour < 6)) return null; // '밤 12시·1시'는 날짜가 바뀌어 애매하다
+    return hour === 12 ? (word === '오후' ? 12 : null) : hour === 0 ? null : hour + 12;
+  }
+
+  /**
    * 할 일 입력 문장을 해석한다(AI 없이 규칙으로).
    *  날짜: 오늘·내일·모레·글피 · N일 후 · (이번 주/다음 주) 금요일 · 이번 주까지 · 12/20 · 12월 20일 · 20일까지 · 다음 달 5일
+   *  시각: 14:30 · 오후 3시 · 오전 9시 30분 · 3시 반 · 정오 (오전·오후 없이 쓴 1~6시는 오후로 본다)
    *  반복: 매일 · 평일마다 · 매주 (월요일) · 격주 (화요일) · 월요일마다 · 매월 (25일) · 매달
    *  태그: #A프로젝트
-   * 결과: { title, dueDate, repeat, tags, found: 날짜·반복·태그를 찾았는지 }
+   * 날짜 없이 시각만 쓰면 오늘, now('HH:MM')보다 이르면 내일로 잡는다.
+   * 결과: { title, dueDate, dueTime, repeat, tags, found: 날짜·시각·반복·태그를 찾았는지 }
    * 해석한 낱말은 제목에서 뺀다. 빼고 나니 제목이 비면 원문을 제목으로 쓰고 아무것도 해석하지 않은 것으로 본다.
    */
-  function parseQuickInput(text, today) {
+  function parseQuickInput(text, today, now = null) {
     const original = typeof text === 'string' ? text.trim() : '';
     let rest = ' ' + original.replace(/\s+/g, ' ') + ' ';
     let dueDate = null;
+    let dueTime = null;
     let repeat = null;
     let repeatDate = null;
     const tags = [];
@@ -584,11 +639,23 @@
       return setDate(date);
     });
 
+    // 시각(처음 찾은 하나만)
+    const setTime = (hour, minute) => {
+      if (dueTime || hour === null || hour > 23 || minute > 59) return false;
+      dueTime = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+    };
+    const MERIDIEM = '(?:(오전|오후|아침|낮|저녁|밤|새벽)\\s?)?';
+    take('(?<=\\s)' + MERIDIEM + '(\\d{1,2}):(\\d{2})' + END, (m) => setTime(toHour24(m[1], Number(m[2]), m[2].length === 1), Number(m[3])));
+    take('(?<=\\s)' + MERIDIEM + '(\\d{1,2})시(?:\\s?(?:(\\d{1,2})분|(반)))?' + END, (m) =>
+      setTime(toHour24(m[1], Number(m[2]), true), m[4] ? 30 : Number(m[3] || 0)));
+    take('(?<=\\s)정오' + END, () => setTime(12, 0));
+
     const title = rest.replace(/\s+/g, ' ').trim();
-    if (!title) return { title: original, dueDate: null, repeat: null, tags: [], found: false };
+    if (!title) return { title: original, dueDate: null, dueTime: null, repeat: null, tags: [], found: false };
     if (repeat && !dueDate) dueDate = repeatDate || firstRepeatDate(repeat, today);
+    if (dueTime && !dueDate) dueDate = dateForTime(dueTime, today, now);
     if (repeat && repeat.freq === 'monthly' && !repeat.day && dueDate) repeat = { freq: 'monthly', day: dateParts(dueDate).d };
-    return { title, dueDate, repeat, tags, found: Boolean(dueDate || repeat || tags.length) };
+    return { title, dueDate, dueTime, repeat, tags, found: Boolean(dueDate || repeat || tags.length) };
   }
 
   // ---------------------------------------------------------------- 달력
@@ -607,7 +674,7 @@
     return Array.from({ length: 42 }, (_, i) => addDays(start, i));
   }
 
-  /** 마감일별로 묶는다(Map: 'YYYY-MM-DD' → 할 일[]). 각 날짜 안에서는 미완료가 먼저, 그다음 기존 순서. */
+  /** 마감일별로 묶는다(Map: 'YYYY-MM-DD' → 할 일[]). 각 날짜 안에서는 미완료가 먼저, 그다음 이른 시각, 기존 순서. */
   function groupByDueDate(todos) {
     const map = new Map();
     for (const todo of todos) {
@@ -616,7 +683,7 @@
       map.get(todo.dueDate).push(todo);
     }
     for (const list of map.values()) {
-      list.sort((a, b) => Number(a.completed) - Number(b.completed));
+      list.sort((a, b) => Number(a.completed) - Number(b.completed) || compareDue(a, b));
     }
     return map;
   }
@@ -768,7 +835,7 @@
   }
 
   /**
-   * 마감일순 정렬: 미완료 중 마감일 있는 항목(가까운 날짜 먼저 — 기한 지난 항목이 맨 위)
+   * 마감일순 정렬: 미완료 중 마감일 있는 항목(가까운 날짜·시각 먼저 — 기한 지난 항목이 맨 위)
    * → 미완료 중 마감일 없는 항목 → 완료 항목. 같은 묶음 안에서는 기존(직접 정한) 순서를 유지한다.
    * hold에 든 id는 완료됐어도 미완료처럼 취급한다(완료 애니메이션 동안 자리를 지키게 하려고).
    * 순서가 그대로면 원본 배열을 돌려준다.
@@ -782,8 +849,7 @@
       .map((todo, index) => ({ todo, index, rank: rank(todo) }))
       .sort((a, b) => {
         if (a.rank !== b.rank) return a.rank - b.rank;
-        if (a.rank === 0 && a.todo.dueDate !== b.todo.dueDate) return a.todo.dueDate < b.todo.dueDate ? -1 : 1;
-        return a.index - b.index;
+        return (a.rank === 0 && compareDue(a.todo, b.todo)) || a.index - b.index;
       })
       .map((entry) => entry.todo);
     return sorted.every((todo, i) => todo === todos[i]) ? todos : sorted;
@@ -828,7 +894,7 @@
       const title = normalizeTitle(item.title);
       if (typeof id !== 'string' || !id || !title || seen.has(id)) continue;
       seen.add(id);
-      todos.push({
+      todos.push(withDueTime({
         id,
         title,
         completed: item.completed === true,
@@ -845,7 +911,7 @@
         tags: normalizeTags(item.tags),
         repeat: normalizeRepeat(item.repeat, item.dueDate),
         repeatNextId: typeof item.repeatNextId === 'string' && item.repeatNextId ? item.repeatNextId : null,
-      });
+      }, item.dueTime));
     }
     return todos;
   }
@@ -926,7 +992,11 @@
     filterTodos,
     countActive,
     normalizeDueDate,
+    normalizeDueTime,
+    dateForTime,
+    compareDue,
     toDateString,
+    toTimeString,
     daysBetween,
     formatDateLong,
     describeDue,

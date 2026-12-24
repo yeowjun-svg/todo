@@ -19,6 +19,24 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
+// 서버가 보낸 마감 알림(앱이 닫혀 있어도 온다). 내용: { title, body, tag }
+self.addEventListener('push', (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {
+    data = {};
+  }
+  event.waitUntil(
+    self.registration.showNotification(data.title || '할 일 알림', {
+      body: data.body || '',
+      tag: data.tag || 'todo-brief',
+      icon: 'icons/icon-192.png',
+      badge: 'icons/icon-192.png',
+    })
+  );
+});
+
 // 알림을 누르면 열려 있는 앱 창으로 가고, 없으면 새로 연다.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();

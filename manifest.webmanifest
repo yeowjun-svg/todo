@@ -1,7 +1,7 @@
 {
   "name": "할 일",
   "short_name": "할 일",
-  "description": "할 일 · 일기",
+  "description": "할 일 · 노트",
   "lang": "ko",
   "start_url": "./index.html",
   "scope": "./",

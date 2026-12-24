@@ -234,7 +234,7 @@
     assertEqual(old.raws.notes, null, '예전 백업');
   });
 
-  // ---------------------------------------------------------------- 기록: 일기 태그 · 일기 ↔ 노트 · 함께 찾기
+  // ---------------------------------------------------------------- 예전 일기 → 노트 · 찾기
 
   const journalStore = () =>
     J.sanitizeStore({
@@ -245,34 +245,30 @@
       },
     });
 
-  test('일기 태그: 정리해서 남고, 예전 일기는 빈 태그', () => {
-    const store = journalStore();
-    assertEqual(store.entries['2026-12-17'].tags, ['부적합', '고객사'], '중복·# 정리');
-    assertEqual(store.entries['2026-12-16'].tags, [], '예전 일기');
-    assertEqual(J.createEntry('2026-12-19', []).tags, []);
-  });
-
-  test('일기 태그: 태그로 날짜 찾기 · 태그 수 · 검색에 #태그 포함', () => {
-    const store = journalStore();
-    assertEqual(J.datesWithTag(store, '고객사'), ['2026-12-18', '2026-12-17'], '최근 날짜부터');
-    assertEqual(J.datesWithTag(store, '없음'), []);
-    assertEqual(J.allTags(store), [{ tag: '고객사', count: 2 }, { tag: '부적합', count: 1 }]);
-    assertEqual(J.search(store, ['#부적합']).map((r) => r.date), ['2026-12-17']);
-  });
-
-  test('일기 → 노트로 보내기: 할 일 연결은 빼고 체크만, 관련 일기로 연결', () => {
-    const store = journalStore();
-    const entry = store.entries['2026-12-18'];
-    const made = N.noteFromJournal(N.emptyStore(), { date: '2026-12-18', blocks: entry.blocks, tags: entry.tags, title: '12월 18일 일기', id: 'n1', now: 5 });
-    const todo = made.note.blocks.find((b) => b.type === 'todo');
+  test('예전 일기 → 노트: 내용 있는 날만, 원본 그대로, 다시 눌러도 두 벌이 안 된다', () => {
+    const journal = journalStore();
+    journal.entries['2026-12-15'] = J.sanitizeStore({ entries: { '2026-12-15': { blocks: [{ type: 'h2', text: '계획' }] } } }).entries['2026-12-15'];
+    const before = JSON.stringify(journal);
+    const start = N.emptyStore();
+    assertEqual(N.pendingJournals(start, journal), ['2026-12-16', '2026-12-17', '2026-12-18'], '제목뿐인 날은 제외');
+    const { store, moved } = N.moveJournals(start, journal, 5);
+    assertEqual(moved, 3);
+    assertEqual(JSON.stringify(journal), before, '원본 그대로');
+    const made = store.notes['journal-2026-12-18'];
+    assertEqual([made.title, made.tags, made.journalDate], ['2026년 12월 18일 (금) 일기', ['고객사'], '2026-12-18']);
+    assertEqual(N.notebookPath(store, made.notebookId), '예전 일기');
+    const todo = made.blocks.find((b) => b.type === 'todo');
     assertEqual([todo.text, todo.todoId, todo.dueDate], ['샘플 재측정', null, null], '할 일 연결 없음');
-    assert(made.note.blocks.every((b, i) => b.id !== entry.blocks[i].id), '새 블록 id');
-    assertEqual([made.note.journalDate, made.note.tags, made.note.title], ['2026-12-18', ['고객사'], '12월 18일 일기']);
-    assertEqual(N.notesForDate(made.store, '2026-12-18').map((n) => n.id), ['n1']);
-    assertEqual(N.notesForDate(made.store, '2026-12-17'), []);
+    const again = N.moveJournals(store, journal);
+    assert(again.moved === 0 && again.store === store, '다시 눌러도 그대로');
+    // 같은 이름의 노트북이 이미 있으면 거기에
+    const own = book(N.emptyStore(), '예전 일기').store;
+    const put = N.moveJournals(own, journal).store;
+    assertEqual(Object.keys(put.notebooks), Object.keys(own.notebooks));
+    assertEqual(put.notes['journal-2026-12-18'].notebookId, Object.keys(own.notebooks)[0]);
   });
 
-  test('노트 관련 일기: 고치기 · 지우기 · 잘못된 날짜는 없음', () => {
+  test('옛 일기 날짜(journalDate): 고치기 · 지우기 · 잘못된 날짜는 없음', () => {
     let store = note(N.emptyStore(), '메모').store;
     const id = Object.keys(store.notes)[0];
     assertEqual(store.notes[id].journalDate, null);
@@ -283,7 +279,7 @@
     assertEqual(N.sanitizeStore({ notes: { a: { title: 'x', journalDate: '2026-02-30' } } }).notes.a.journalDate, null, '없는 날짜');
   });
 
-  test('함께 찾기: 노트에서 맞는 블록 · 제목만 맞으면 블록 없음 · 태그 합치기', () => {
+  test('찾기: 맞는 블록 · 제목만 맞으면 블록 없음', () => {
     let store = note(N.emptyStore(), '도금 협력사', { tags: ['부적합'] }).store;
     const id = Object.keys(store.notes)[0];
     store = N.updateNote(store, id, { blocks: [J.createBlock('text', '두께 측정'), J.createBlock('text', '도금 재작업')] }, tick());
@@ -293,10 +289,6 @@
     assertEqual(N.searchNotes(store, ['협력사'])[0].blocks, [], '제목만 맞음');
     assertEqual(N.searchNotes(store, ['도금', '없는말']), []);
     assertEqual(N.searchNotes(store, []), []);
-    assertEqual(N.combineTags(N.allTags(store), J.allTags(journalStore())), [
-      { tag: '부적합', count: 2 },
-      { tag: '고객사', count: 2 },
-    ].sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'ko')));
   });
 
   // ---------------------------------------------------------------- 업노트 보내기 · 연결

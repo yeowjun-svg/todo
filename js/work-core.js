@@ -1,11 +1,11 @@
 /**
  * WorkCore — 업무 도구의 순수 로직 (DOM에 의존하지 않음). TodoCore가 먼저 로드돼 있어야 한다.
  *
- *  - 하루 브리핑: 기한 지남 · 오늘 마감 · 내일 마감 · 진행 중 · 최근 일기의 남은 계획 · 오늘 끝낸 일
+ *  - 하루 브리핑: 기한 지남 · 오늘 마감 · 내일 마감 · 진행 중 · 오늘 끝낸 일
  *  - 주간 업무보고: 한 주(월~일)의 완료 · 진행 중 · 다음 주 계획 · 이슈를 모아 글/Word로
  *  - 캘린더 파일(.ics): 마감일 · 반복을 휴대폰/구글/아웃룩 캘린더로
  *
- * AI를 쓰지 않는다. 이미 있는 할 일·일기 데이터를 규칙으로 모을 뿐이다.
+ * AI를 쓰지 않는다. 이미 있는 할 일 데이터를 규칙으로 모을 뿐이다.
  */
 (function (global) {
   'use strict';
@@ -17,6 +17,11 @@
 
   function localDate(ms) {
     return Core.toDateString(new Date(ms));
+  }
+
+  /** '12/9(수)' 또는 시각까지 '12/9(수) 14:00' */
+  function dueText(todo) {
+    return shortDate(todo.dueDate) + (todo.dueTime ? ' ' + todo.dueTime : '');
   }
 
   /** '2026-12-09' → '12/9(수)' */
@@ -37,46 +42,37 @@
 
   /**
    * 오늘 볼 것들을 모은다.
-   * 결과: { overdue, dueToday, dueTomorrow, doing, completedToday: 할 일[], journalPlans: [{ date, text }], journalDate }
+   * 결과: { overdue, dueToday, dueTomorrow, doing, completedToday: 할 일[] }
    */
-  function buildBriefing({ todos, journal = null, today }) {
+  function buildBriefing({ todos, today }) {
     const open = todos.filter((t) => !t.completed);
-    const byDue = (a, b) => (a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : 0);
-    const overdue = open.filter((t) => t.dueDate && t.dueDate < today).sort(byDue);
-    const dueToday = open.filter((t) => t.dueDate === today);
+    const overdue = open.filter((t) => t.dueDate && t.dueDate < today).sort(Core.compareDue);
+    const dueToday = open.filter((t) => t.dueDate === today).sort(Core.compareDue);
     const tomorrow = Core.addDays(today, 1);
-    const dueTomorrow = open.filter((t) => t.dueDate === tomorrow);
+    const dueTomorrow = open.filter((t) => t.dueDate === tomorrow).sort(Core.compareDue);
     const doing = open.filter((t) => t.doing && t.dueDate !== today && !(t.dueDate && t.dueDate < today));
     const completedToday = todos
       .filter((t) => t.completed && t.completedAt !== null && localDate(t.completedAt) === today)
       .sort((a, b) => a.completedAt - b.completedAt);
 
-    // 가장 최근(7일 안) 일기의 끝내지 못한 계획 — 할 일로 등록된 것은 할 일 목록에 이미 있으므로 뺀다
-    let journalPlans = [];
-    let journalDate = null;
-    if (journal && journal.entries) {
-      const dates = Object.keys(journal.entries).filter((d) => d < today && d >= Core.addDays(today, -7)).sort();
-      for (let i = dates.length - 1; i >= 0; i -= 1) {
-        const plans = journal.entries[dates[i]].blocks
-          .filter((b) => b.type === 'todo' && b.text.trim() && !b.checked && !b.todoId)
-          .map((b) => ({ date: dates[i], text: b.text.trim().split('\n')[0] }));
-        if (plans.length) {
-          journalPlans = plans;
-          journalDate = dates[i];
-          break;
-        }
-      }
-    }
-
-    return { overdue, dueToday, dueTomorrow, doing, completedToday, journalPlans, journalDate };
+    return { overdue, dueToday, dueTomorrow, doing, completedToday };
   }
 
-  /** 일기 '오늘 있었던 일'에 적을 줄: 오늘 끝낸 할 일 제목(태그가 있으면 앞에) */
-  function completedLines(todos, date) {
+  /**
+   * 지금 알릴 시각이 된 할 일: 마감 시각 lead분 전부터 grace분 뒤까지의 오늘 할 일(완료 제외, 이른 시각부터).
+   * now: Date
+   */
+  function dueSoon(todos, now, { lead = 10, grace = 10 } = {}) {
+    const today = Core.toDateString(now);
+    const minutes = now.getHours() * 60 + now.getMinutes();
     return todos
-      .filter((t) => t.completed && t.completedAt !== null && localDate(t.completedAt) === date)
-      .sort((a, b) => a.completedAt - b.completedAt)
-      .map((t) => tagPrefix(t) + t.title);
+      .filter((t) => {
+        if (t.completed || t.dueDate !== today || !t.dueTime) return false;
+        const [h, m] = t.dueTime.split(':').map(Number);
+        const left = h * 60 + m - minutes;
+        return left <= lead && left >= -grace;
+      })
+      .sort(Core.compareDue);
   }
 
   function movable(todo) {
@@ -138,10 +134,10 @@
     // 2. 진행 중: 진행 중 표시했거나 이번 주 마감인 남은 일(기한 지난 일은 이슈로)
     const doing = todos
       .filter((t) => !t.completed && !(t.dueDate && t.dueDate < today) && (t.doing || between(t.dueDate, start, end)))
-      .sort((a, b) => String(a.dueDate || '9').localeCompare(String(b.dueDate || '9')))
+      .sort((a, b) => (a.dueDate && b.dueDate ? Core.compareDue(a, b) : Number(!a.dueDate) - Number(!b.dueDate)))
       .map((t) => {
         const bits = [];
-        if (t.dueDate) bits.push(`마감 ${shortDate(t.dueDate)}`);
+        if (t.dueDate) bits.push(`마감 ${dueText(t)}`);
         if (t.subtasks.length) bits.push(stepsDone(t));
         if (t.doing) bits.push('진행 중');
         return { text: `${tagPrefix(t)}${t.title}${bits.length ? ` (${bits.join(' · ')})` : ''}`, sub: [] };
@@ -150,13 +146,13 @@
     // 3. 다음 주 계획
     const plans = todos
       .filter((t) => !t.completed && between(t.dueDate, nextStart, nextEnd))
-      .sort((a, b) => (a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : 0))
-      .map((t) => ({ text: `${shortDate(t.dueDate)} ${tagPrefix(t)}${t.title}`, sub: [] }));
+      .sort(Core.compareDue)
+      .map((t) => ({ text: `${dueText(t)} ${tagPrefix(t)}${t.title}`, sub: [] }));
 
     // 4. 이슈 · 지연
     const issues = todos
       .filter((t) => !t.completed && t.dueDate && t.dueDate < today)
-      .sort((a, b) => (a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : 0))
+      .sort(Core.compareDue)
       .map((t) => ({ text: `기한 지남: ${tagPrefix(t)}${t.title} (${Core.daysBetween(t.dueDate, today)}일 지남)`, sub: [] }));
 
     const [sy, sm, sd] = start.split('-').map(Number);
@@ -225,6 +221,34 @@
     return new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
   }
 
+  const VTIMEZONE = Object.freeze([
+    'BEGIN:VTIMEZONE',
+    'TZID:Asia/Seoul',
+    'BEGIN:STANDARD',
+    'DTSTART:19700101T000000',
+    'TZOFFSETFROM:+0900',
+    'TZOFFSETTO:+0900',
+    'TZNAME:KST',
+    'END:STANDARD',
+    'END:VTIMEZONE',
+  ]);
+  const EVENT_MINUTES = 30;
+
+  /** 일정의 시작·끝 줄: 시각이 없으면 종일, 있으면 그 시각부터 EVENT_MINUTES분. */
+  function eventTimes(todo) {
+    if (!todo.dueTime) {
+      return [`DTSTART;VALUE=DATE:${compact(todo.dueDate)}`, `DTEND;VALUE=DATE:${compact(Core.addDays(todo.dueDate, 1))}`];
+    }
+    const [h, m] = todo.dueTime.split(':').map(Number);
+    const end = h * 60 + m + EVENT_MINUTES;
+    const endDate = end >= 24 * 60 ? Core.addDays(todo.dueDate, 1) : todo.dueDate;
+    const p = (n) => String(n).padStart(2, '0');
+    return [
+      `DTSTART;TZID=Asia/Seoul:${compact(todo.dueDate)}T${p(h)}${p(m)}00`,
+      `DTEND;TZID=Asia/Seoul:${compact(endDate)}T${p(Math.floor(end / 60) % 24)}${p(end % 60)}00`,
+    ];
+  }
+
   function rrule(repeat, dueDate) {
     switch (repeat.freq) {
       case 'daily':
@@ -246,8 +270,9 @@
   }
 
   /**
-   * 캘린더 파일 내용: 마감일이 있는 남은 할 일(반복은 RRULE)을 종일 일정으로.
-   * options.alarm: 'HH:MM'이면 마감일 그 시각에 알림, null이면 알림 없음.
+   * 캘린더 파일 내용: 마감일이 있는 남은 할 일(반복은 RRULE)을 종일 일정으로,
+   * 시각까지 정한 할 일은 그 시각의 30분짜리 일정(한국 시간)으로.
+   * options.alarm: 'HH:MM'이면 종일 일정은 마감일 그 시각에, 시각이 있는 일정은 10분 전에 알림. null이면 알림 없음.
    * options.notes: false면 메모를 넣지 않는다(구독 주소처럼 주소만 알면 볼 수 있는 곳에 올릴 때).
    * UID가 할 일 id로 고정이라 다시 가져오면(캘린더에 따라) 같은 일정이 갱신된다.
    */
@@ -261,6 +286,7 @@
       'X-WR-CALNAME:할 일',
       'X-WR-TIMEZONE:Asia/Seoul',
     ];
+    if (todos.some((t) => !t.completed && t.dueDate && t.dueTime)) lines.push(...VTIMEZONE);
     const dtstamp = stamp(now);
     let count = 0;
     for (const t of todos) {
@@ -270,8 +296,7 @@
         'BEGIN:VEVENT',
         `UID:todo-${t.id}@todo-app`,
         `DTSTAMP:${dtstamp}`,
-        `DTSTART;VALUE=DATE:${compact(t.dueDate)}`,
-        `DTEND;VALUE=DATE:${compact(Core.addDays(t.dueDate, 1))}`,
+        ...eventTimes(t),
         `SUMMARY:${icsEscape(t.title)}`,
         ...(desc ? [`DESCRIPTION:${icsEscape(desc)}`] : []),
         ...(t.repeat ? [`RRULE:${rrule(t.repeat, t.dueDate)}`] : []),
@@ -279,7 +304,7 @@
       );
       if (alarm) {
         const [h, min] = alarm.split(':').map(Number);
-        lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsEscape(t.title)}`, `TRIGGER;RELATED=START:PT${h}H${min}M`, 'END:VALARM');
+        lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsEscape(t.title)}`, t.dueTime ? 'TRIGGER;RELATED=START:-PT10M' : `TRIGGER;RELATED=START:PT${h}H${min}M`, 'END:VALARM');
       }
       lines.push('END:VEVENT');
       count += 1;
@@ -299,7 +324,7 @@
   global.WorkCore = Object.freeze({
     shortDate,
     buildBriefing,
-    completedLines,
+    dueSoon,
     moveOverdueToToday,
     moveRemainingToTomorrow,
     weekRange,

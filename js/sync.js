@@ -509,7 +509,11 @@
   });
 
   els.now.addEventListener('click', () => sync());
-  els.logout.addEventListener('click', () => {
+  els.logout.addEventListener('click', async () => {
+    els.logout.disabled = true;
+    // 로그아웃한 기기로는 알림이 오지 않게(로그인돼 있을 때 지워야 한다)
+    if (window.TodoPush) await window.TodoPush.disable();
+    els.logout.disabled = false;
     signOut();
     els.dialog.close();
   });
@@ -547,7 +551,7 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     const days = backup.journal && backup.journal.entries ? Object.keys(backup.journal.entries).length : 0;
     const noteCount = backup.notes && backup.notes.notes ? Object.keys(backup.notes.notes).length : 0;
-    backupStatus(`받았어요 — 할 일 ${backup.todos.length}건, 일기 ${days}일${noteCount ? `, 노트 ${noteCount}건` : ''}`);
+    backupStatus(`받았어요 — 할 일 ${backup.todos.length}건, 노트 ${noteCount}건${days ? `, 예전 일기 ${days}일` : ''}`);
   });
 
   els.backupImport.addEventListener('click', () => {
@@ -804,5 +808,6 @@
     }
   });
 
-  window.TodoSync = Object.freeze({ sync, status: () => status });
+  // request·userId: 마감 알림 등록(push.js)에서 쓴다
+  window.TodoSync = Object.freeze({ sync, status: () => status, request: authed, userId: () => (session ? session.user.id : null) });
 })();

@@ -13,7 +13,7 @@
   const UNDO_TIMEOUT_MS = 6000;
   const UNDO_SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘Z' : 'Ctrl+Z';
   const FILTER_LABELS = { all: '전체', active: '진행 중', completed: '완료', overdue: '기한 지남' };
-  const SECTION_TITLES = { journal: '기록', notes: '기록', report: '주간 업무 보고' }; // 일기·노트는 '기록' 탭 하나
+  const SECTION_TITLES = { notes: '기록', report: '주간 업무 보고' };
 
   const byId = (id) => document.getElementById(id);
   const els = {
@@ -27,6 +27,7 @@
     form: byId('new-todo-form'),
     input: byId('new-todo'),
     dueInput: byId('new-todo-due'),
+    timeInput: byId('new-todo-time'),
     preview: byId('composer-preview'),
     tagBar: byId('tag-bar'),
     listHead: byId('list-head'),
@@ -79,7 +80,7 @@
     calListEmpty: byId('cal-list-empty'),
     calAdd: byId('cal-add'),
     subtaskTemplate: byId('subtask-template'),
-    journal: byId('journal'),
+    notesView: byId('journal'),
     report: byId('report'),
     viewTabs: Array.from(document.querySelectorAll('.view-tab')),
   };
@@ -119,8 +120,8 @@
   let skipFlip = false; // 끌어서 놓을 때는 자체 애니메이션을 쓰므로 FLIP 생략
   let openSwipeLi = null; // 왼쪽으로 밀어 버튼이 열린 항목
   let suppressClick = false; // 스와이프 직후 따라오는 click 무시
-  let sectionView = sectionOfHash(location.hash); // 'journal'(#/journal…) | 'notes'(#/notes…) | 'report'(#/report) | null(할 일)
-  const changeListeners = new Set(); // 할 일 목록이 바뀌면 알림 받을 곳(일기·업무 도구 화면)
+  let sectionView = sectionOfHash(location.hash); // 'notes'(#/notes…) | 'report'(#/report) | null(할 일)
+  const changeListeners = new Set(); // 할 일 목록이 바뀌면 알림 받을 곳(업무 도구 화면)
 
   // ---------------------------------------------------------------- 상태 · 저장
 
@@ -145,7 +146,7 @@
       const known = new Set(next.map((t) => t.id));
       const fresh = repeated.filter((t) => !known.has(t.id));
       if (fresh.length === 1) {
-        undoMessage = `반복 할 일 ‘${fresh[0].title}’ 다음 회차: ${dueWord(fresh[0].dueDate)}`;
+        undoMessage = `반복 할 일 ‘${fresh[0].title}’ 다음 회차: ${dueWord(fresh[0].dueDate, fresh[0].dueTime)}`;
       } else if (fresh.length > 1) {
         undoMessage = `반복 할 일 ${fresh.length}건의 다음 회차를 만들었어요`;
       }
@@ -164,19 +165,36 @@
     for (const listener of changeListeners) listener(todos);
   }
 
-  /** 마감일을 짧게: '오늘' · '내일' · '12월 19일 (금)' */
-  function dueWord(date) {
+  /** 지금 시각 'HH:MM' */
+  function nowTime() {
+    return Core.toTimeString(new Date());
+  }
+
+  /** 마감 설명(시각이 있으면 시각까지) */
+  function dueInfo(todo) {
+    return Core.describeDue(todo.dueDate, today, todo.completed, { time: todo.dueTime, now: nowTime() });
+  }
+
+  /** 마감을 길게: '2026년 12월 20일 (일) 14:00' */
+  function dueLong(todo) {
+    return Core.formatDateLong(todo.dueDate) + (todo.dueTime ? ' ' + todo.dueTime : '');
+  }
+
+  /** 마감일을 짧게: '오늘' · '내일 14:00' · '12월 19일 (금)' */
+  function dueWord(date, time) {
     if (!date) return '마감 없음';
+    const at = time ? ' ' + time : '';
     const diff = Core.daysBetween(today, date);
-    if (diff === 0) return '오늘';
-    if (diff === 1) return '내일';
+    if (diff === 0) return '오늘' + at;
+    if (diff === 1) return '내일' + at;
     const { label } = Core.describeDue(date, today, true);
-    return `${label} (${Core.formatDateLong(date).slice(-2, -1)})`;
+    return `${label} (${Core.formatDateLong(date).slice(-2, -1)})${at}`;
   }
 
   function sectionOfHash(hash) {
     const match = /^#\/(journal|notes|report)(\/|$)/.exec(String(hash || ''));
-    return match ? match[1] : null;
+    if (!match) return null;
+    return match[1] === 'journal' ? 'notes' : match[1]; // 예전 일기 주소는 노트로
   }
 
   function loadSortMode() {
@@ -240,11 +258,11 @@
       document.body.dataset.view = sectionView || (archiveView ? 'archive' : 'list');
       els.mainCard.hidden = archiveView || sectionView !== null;
       els.archive.hidden = !archiveView;
-      els.journal.hidden = sectionView !== 'journal' && sectionView !== 'notes'; // 노트도 일기의 편집기 화면을 함께 쓴다
+      els.notesView.hidden = sectionView !== 'notes';
       els.report.hidden = sectionView !== 'report';
       els.appTitle.textContent = SECTION_TITLES[sectionView] || (archiveView ? '완료한 일' : '할 일');
       for (const tab of els.viewTabs) {
-        const view = sectionView === 'journal' || sectionView === 'notes' ? 'records' : sectionView || 'todos';
+        const view = sectionView === 'notes' ? 'records' : sectionView || 'todos';
         const active = tab.dataset.view === view;
         if (active) tab.setAttribute('aria-current', 'page');
         else tab.removeAttribute('aria-current');
@@ -440,15 +458,6 @@
     assignee.hidden = !todo.assignee;
     assignee.textContent = todo.assignee;
     assignee.title = todo.assignee ? '담당자: ' + todo.assignee : '';
-    const journalLink = li.querySelector('.todo-journal');
-    journalLink.hidden = !todo.journalDate;
-    if (todo.journalDate) {
-      const label = Core.describeDue(todo.journalDate, today, true).label + ' 일기';
-      journalLink.href = '#/journal/' + todo.journalDate;
-      journalLink.textContent = label;
-      journalLink.title = '이 계획을 적은 일기 열기';
-      journalLink.setAttribute('aria-label', `출처: ${label}`);
-    }
     li.querySelector('.memo-btn').setAttribute('aria-label', `‘${todo.title}’ 메모${todo.notes ? ' (작성됨)' : ''}`);
     li.querySelector('.memo-btn').classList.toggle('has-notes', Boolean(todo.notes));
     li.classList.toggle('overdue', Core.isOverdue(todo, today));
@@ -457,8 +466,8 @@
     setHighlighted(title, todo.title);
 
     if (todo.dueDate) {
-      const info = Core.describeDue(todo.dueDate, today, todo.completed);
-      const long = Core.formatDateLong(todo.dueDate);
+      const info = dueInfo(todo);
+      const long = dueLong(todo);
       due.hidden = false;
       due.textContent = info.label;
       due.dataset.tone = info.tone;
@@ -568,6 +577,15 @@
     dueInput.value = todo.dueDate || '';
     dueLabel.append(dueInput);
 
+    const timeLabel = document.createElement('label');
+    timeLabel.className = 'edit-due-field';
+    timeLabel.append('시간');
+    const timeInput = document.createElement('input');
+    timeInput.type = 'time';
+    timeInput.className = 'due-input edit-due edit-time';
+    timeInput.value = todo.dueTime || '';
+    timeLabel.append(timeInput);
+
     const clear = document.createElement('button');
     clear.type = 'button';
     clear.className = 'text-btn edit-due-clear';
@@ -605,7 +623,7 @@
     tagLabel.append(tagInput);
     extra.append(repeatLabel, tagLabel);
 
-    row.append(dueLabel, clear, save);
+    row.append(dueLabel, timeLabel, clear, save);
     form.append(input, row, extra);
     return form;
   }
@@ -753,19 +771,35 @@
 
   // ---------------------------------------------------------------- 빠른 입력 미리보기
 
-  /** 입력창 문장에서 알아들은 날짜·반복·태그를 아래에 보여 준다. */
+  /**
+   * 추가할 할 일의 마감: 날짜·시간 칸에서 고른 값이 먼저, 없으면 문장에서 찾은 값.
+   * 시간만 있으면 날짜는 오늘(그 시각이 지났으면 내일).
+   */
+  function composerDue(parsed) {
+    const picked = Core.normalizeDueDate(els.dueInput.value);
+    const pickedTime = Core.normalizeDueTime(els.timeInput.value);
+    const time = pickedTime || (parsed && parsed.dueTime) || null;
+    const known = picked || (parsed && parsed.dueDate) || null;
+    const date = known || (time ? Core.dateForTime(time, today, nowTime()) : null);
+    return { date, time, picked, pickedTime, autoDate: Boolean(date && !known) };
+  }
+
+  /** 입력창 문장에서 알아들은 날짜·시각·반복·태그를 아래에 보여 준다. */
   function renderPreview() {
     const text = els.input.value;
-    const parsed = text.trim() ? Core.parseQuickInput(text, today) : null;
-    const picked = Core.normalizeDueDate(els.dueInput.value);
-    if (!parsed || !parsed.found) {
+    const parsed = text.trim() ? Core.parseQuickInput(text, today, nowTime()) : null;
+    const due = composerDue(parsed);
+    // 시간만 고르면 날짜를 자동으로 잡으므로, 문장에서 찾은 것이 없어도 보여 준다
+    if (!parsed || !(parsed.found || due.autoDate)) {
       els.preview.hidden = true;
       els.preview.textContent = '';
       return;
     }
     const parts = [];
-    const due = picked || parsed.dueDate;
-    if (due) parts.push(['due', '📅 ' + dueWord(due) + (picked && parsed.dueDate && picked !== parsed.dueDate ? ' (고른 날짜)' : '')]);
+    if (due.date) {
+      const other = (due.picked && parsed.dueDate && due.picked !== parsed.dueDate) || (due.pickedTime && parsed.dueTime && due.pickedTime !== parsed.dueTime);
+      parts.push(['due', '📅 ' + dueWord(due.date, due.time) + (other ? ' (고른 날짜·시간)' : '')]);
+    }
     if (parsed.repeat) parts.push(['repeat', '↻ ' + Core.repeatLabel(parsed.repeat)]);
     for (const tag of parsed.tags) parts.push(['tag', '#' + tag]);
     const title = document.createElement('span');
@@ -812,7 +846,7 @@
     meta.className = 'archive-meta';
     const parts = [];
     if (todo.completedAt !== null) parts.push(`${timeFormat.format(new Date(todo.completedAt))} 완료`);
-    if (todo.dueDate) parts.push(`마감 ${Core.describeDue(todo.dueDate, today, true).label}`);
+    if (todo.dueDate) parts.push(`마감 ${Core.describeDue(todo.dueDate, today, true, { time: todo.dueTime }).label}`);
     if (todo.subtasks.length) {
       const done = todo.subtasks.filter((s) => s.completed).length;
       parts.push(`단계 ${done}/${todo.subtasks.length}`);
@@ -943,7 +977,7 @@
     els.memoCheck.classList.toggle('done', todo.completed);
     const meta = [];
     meta.push(todo.completed ? '완료' : '진행 중');
-    if (todo.dueDate) meta.push(`마감 ${Core.formatDateLong(todo.dueDate)} · ${Core.describeDue(todo.dueDate, today, todo.completed).label}`);
+    if (todo.dueDate) meta.push(`마감 ${dueLong(todo)} · ${dueInfo(todo).label}`);
     if (todo.subtasks.length) meta.push(`단계 ${todo.subtasks.filter((s) => s.completed).length}/${todo.subtasks.length}`);
     els.memoMeta.textContent = meta.join(' · ');
     // 입력 중인 내용은 덮어쓰지 않는다: 다른 항목을 골랐거나(입력창 비포커스 상태에서) 다른 탭이 바꾼 경우에만 채운다.
@@ -1026,7 +1060,7 @@
         const chip = document.createElement('span');
         chip.className = 'cal-chip';
         chip.dataset.tone = chipTone(todo);
-        chip.textContent = todo.title;
+        chip.textContent = (todo.dueTime ? todo.dueTime + ' ' : '') + todo.title;
         chips.append(chip);
       }
       if (items.length > CAL_CHIPS_PER_DAY) {
@@ -1104,9 +1138,9 @@
       title.textContent = todo.title;
       const status = document.createElement('span');
       status.className = 'cal-item-status';
-      status.textContent = todo.completed ? '완료' : Core.describeDue(todo.dueDate, today).label;
+      status.textContent = todo.completed ? '완료' : dueInfo(todo).label;
       button.append(date, dot, title, status);
-      button.setAttribute('aria-label', `${todo.title}, ${Core.formatDateLong(todo.dueDate)}, ${status.textContent}. 눌러서 메모 보기`);
+      button.setAttribute('aria-label', `${todo.title}, ${dueLong(todo)}, ${status.textContent}. 눌러서 메모 보기`);
       li.append(button);
       els.calList.append(li);
       if (todo.id === focusedId) button.focus();
@@ -1171,7 +1205,7 @@
   }
 
   /**
-   * 편집을 끝낸다. save가 true면 입력값(제목·마감일)을 저장(제목이 비면 삭제)하고,
+   * 편집을 끝낸다. save가 true면 입력값(제목·마감일·시간)을 저장(제목이 비면 삭제)하고,
    * restoreFocus가 true면(키보드로 끝낸 경우) 해당 항목의 수정 버튼으로 포커스를 돌려준다.
    */
   function finishEditing({ save, restoreFocus }) {
@@ -1180,6 +1214,7 @@
     const li = itemEls.get(id);
     const title = li?.querySelector('.edit-input')?.value;
     const dueDate = li?.querySelector('.edit-due')?.value;
+    const dueTime = li?.querySelector('.edit-time')?.value;
     const repeatValue = li?.querySelector('.edit-repeat')?.value;
     const tagsValue = li?.querySelector('.edit-tags')?.value;
     editingId = null; // 렌더링 중 발생하는 blur가 다시 저장하지 않도록 먼저 해제
@@ -1189,7 +1224,9 @@
       let changed = false;
       if (save && todo && title !== undefined) {
         const deleting = Core.normalizeTitle(title) === '';
-        const changes = { title, dueDate: dueDate || null };
+        const changes = { title, dueDate: dueDate || null, dueTime: dueTime || null };
+        // 시간만 정하면 날짜는 오늘(지난 시각이면 내일)
+        if (changes.dueTime && !changes.dueDate && !repeatValue) changes.dueDate = Core.dateForTime(changes.dueTime, today, nowTime());
         if (repeatValue !== undefined) {
           changes.repeat = repeatValue || null;
           // 마감일 없이 반복을 켜면 첫 회차 날짜를 잡아 준다
@@ -1426,17 +1463,18 @@
       els.input.focus();
       return;
     }
-    // 문장 속 날짜·반복·태그를 알아듣는다. 날짜 칸에서 고른 날짜가 있으면 그것이 먼저.
-    const parsed = Core.parseQuickInput(els.input.value, today);
+    // 문장 속 날짜·시각·반복·태그를 알아듣는다. 날짜·시간 칸에서 고른 값이 있으면 그것이 먼저.
+    const parsed = Core.parseQuickInput(els.input.value, today, nowTime());
     const title = Core.normalizeTitle(parsed.title);
-    const dueDate = Core.normalizeDueDate(els.dueInput.value) || parsed.dueDate;
+    const { date: dueDate, time: dueTime } = composerDue(parsed);
     const id = Core.createId();
     const tags = tagFilter && !parsed.tags.some((t) => t.toLowerCase() === tagFilter.toLowerCase())
       ? [...parsed.tags, tagFilter] // 태그로 거르는 중에 추가하면 그 태그를 붙인다
       : parsed.tags;
-    const next = Core.addTodo(todos, title, { id, dueDate, tags, repeat: parsed.repeat });
+    const next = Core.addTodo(todos, title, { id, dueDate, dueTime, tags, repeat: parsed.repeat });
     els.input.value = '';
     els.dueInput.value = '';
+    els.timeInput.value = '';
     renderPreview();
     // 지금 보고 있는 현황에서는 새 항목이 안 보이면 전체 보기로 전환한다.
     if (!Core.filterTodos(next, filter, today).some((todo) => todo.id === id)) setFilter('all');
@@ -1447,7 +1485,7 @@
       terms = [];
     }
     setTodos(next);
-    if (document.activeElement === els.dueInput) els.input.focus();
+    if (document.activeElement === els.dueInput || document.activeElement === els.timeInput) els.input.focus();
     // 마감일순에서는 새 항목이 맨 위가 아닐 수 있으므로 보이게 스크롤하고 잠깐 강조한다.
     const added = itemEls.get(id);
     if (added) {
@@ -1459,7 +1497,7 @@
         added.scrollIntoView({ block: 'nearest', behavior: reducedMotion.matches ? 'auto' : 'smooth' });
       }
     }
-    announce(`‘${title}’ 추가됨` + (dueDate ? `, 마감일 ${Core.formatDateLong(dueDate)}` : '') +
+    announce(`‘${title}’ 추가됨` + (dueDate ? `, 마감 ${Core.formatDateLong(dueDate)}${dueTime ? ' ' + dueTime : ''}` : '') +
       (parsed.repeat ? `, ${Core.repeatLabel(parsed.repeat)} 반복` : '') + (tags.length ? `, 태그 ${tags.map((t) => '#' + t).join(' ')}` : ''));
   });
 
@@ -1472,6 +1510,7 @@
   });
   els.input.addEventListener('input', renderPreview);
   els.dueInput.addEventListener('change', renderPreview);
+  els.timeInput.addEventListener('change', renderPreview);
 
   els.tagBar.addEventListener('click', (event) => {
     const chip = event.target.closest('.tag-chip');
@@ -1531,7 +1570,7 @@
     } else if (has('postpone-btn') || has('swipe-postpone')) {
       postpone(li);
     } else if (has('edit-due-clear')) {
-      li.querySelector('.edit-due').value = '';
+      for (const input of li.querySelectorAll('.edit-due')) input.value = '';
     } else if (has('subtask-summary')) {
       setExpanded(id, !expanded.has(id));
     } else if (has('subtask-btn')) {
@@ -1787,7 +1826,7 @@
     const slash = event.key === '/' && !inField && !event.ctrlKey && !event.metaKey && !event.altKey;
     const cmdK = (event.ctrlKey || event.metaKey) && (event.key === 'k' || event.key === 'K');
     if (!slash && !cmdK) return;
-    if (sectionView) return; // 일기·주간보고 화면에는 할 일 검색창이 없다
+    if (sectionView) return; // 노트·주간보고 화면에는 할 일 검색창이 없다
     event.preventDefault();
     els.search.focus();
     els.search.select();
@@ -1912,16 +1951,24 @@
   });
 
   // 페이지를 켜 둔 채 날짜가 바뀌면 D-day·기한 지남을 다시 계산한다.
+  // 오늘 시각이 있는 할 일은 그 시각이 지날 때 표시(‘14:00 지남’)도 바꾼다.
+  let lastTick = nowTime();
   setInterval(() => {
     const now = Core.toDateString(new Date());
-    if (now === today) return;
+    const time = nowTime();
+    const passed = todos.some((t) => !t.completed && t.dueDate === today && t.dueTime && t.dueTime >= lastTick && t.dueTime < time);
+    lastTick = time;
+    if (now === today) {
+      if (passed) render();
+      return;
+    }
     today = now;
     renderToday();
     render();
     notifyChange();
   }, 60 * 1000);
 
-  // ---------------------------------------------------------------- 일기·업무 도구 화면과 주고받는 창구
+  // ---------------------------------------------------------------- 업무 도구 화면과 주고받는 창구
 
   window.TodoApp = Object.freeze({
     storage,

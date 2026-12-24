@@ -36,7 +36,7 @@
     };
   }
 
-  /** 보낼 날짜: 노트의 관련 일기 날짜, 없으면 오늘 */
+  /** 보낼 날짜: 옛 일기에서 온 노트면 그 날짜, 아니면 오늘 */
   function sendDate(note, today) {
     return (note && Core.normalizeDueDate(note.journalDate)) || today;
   }
