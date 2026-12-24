@@ -2184,6 +2184,28 @@ body[data-view="report"] .found-notes {
   margin: 0;
 }
 
+.memo-bar {
+  padding: 0 18px 8px;
+  text-align: right;
+}
+
+/* 펼친 메모: 제목 글자 자리에 맞춰 들여 쓴다 */
+.todo-notes {
+  margin: 0 18px 12px 54px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--border-strong);
+  border-radius: 0 8px 8px 0;
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  font-size: 13.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 .todo-note {
   padding: 2px 9px;
   border: 1px solid var(--border);
@@ -3816,6 +3838,14 @@ body[data-view="report"] .layout > .page {
   gap: 8px;
 }
 
+.report-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
 .report-body {
   display: grid;
   gap: 14px;
@@ -3834,6 +3864,10 @@ body[data-view="report"] .layout > .page {
   padding-left: 20px;
   font-size: 14px;
   line-height: 1.7;
+}
+
+.report-list li {
+  overflow-wrap: anywhere;
 }
 
 .report-list ul {

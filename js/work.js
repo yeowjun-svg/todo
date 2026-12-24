@@ -41,6 +41,7 @@
     reportCopy: byId('report-copy'),
     reportWord: byId('report-word'),
     reportStatus: byId('report-status'),
+    reportMemos: byId('report-memos'),
     reportBody: byId('report-body'),
   };
 
@@ -434,7 +435,7 @@
   // ---------------------------------------------------------------- 주간 업무 보고
 
   function currentReport() {
-    return W.buildWeeklyReport({ todos: App.getTodos(), weekStart: reportWeek, today: today() });
+    return W.buildWeeklyReport({ todos: App.getTodos(), weekStart: reportWeek, today: today(), notes: els.reportMemos.checked });
   }
 
   function renderReport() {
@@ -483,6 +484,22 @@
     els.reportStatus.textContent = '';
     renderReport();
   }
+
+  // 메모 넣기: 이 기기에 기억한다(기본은 넣기)
+  const REPORT_MEMOS_KEY = 'todo-app/report-memos/v1';
+  try {
+    els.reportMemos.checked = App.storage?.getItem(REPORT_MEMOS_KEY) !== 'off';
+  } catch {
+    /* 저장소를 못 읽으면 기본값 */
+  }
+  els.reportMemos.addEventListener('change', () => {
+    try {
+      App.storage?.setItem(REPORT_MEMOS_KEY, els.reportMemos.checked ? 'on' : 'off');
+    } catch {
+      /* 저장하지 못해도 이번에는 적용된다 */
+    }
+    renderReport();
+  });
 
   els.reportPrev.addEventListener('click', () => moveWeek(-1));
   els.reportNext.addEventListener('click', () => moveWeek(1));

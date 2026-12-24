@@ -76,6 +76,21 @@
     assertEqual(s.issues, ['기한 지남: 샘플 발송 (4일 지남)', '기한 지남: [A] 견적서 송부 (3일 지남)']);
   });
 
+  test('주간보고: 메모를 할 일 아래에 넣고, 끄면 뺀다', () => {
+    let todos = Core.addTodo([], '설계 검토', { id: 'a', dueDate: '2026-12-15', status: 'doing' });
+    todos = Core.updateTodo(todos, 'a', { notes: '- 치수 확인\r\n\n----\n* 김 과장 <회신> 대기\n1. 도면 A&B' });
+    const r = W.buildWeeklyReport({ todos, weekStart: TODAY, today: TODAY });
+    const sub = Object.fromEntries(r.sections.map((x) => [x.key, x.items.map((i) => i.sub)]));
+    assertEqual(sub.doing, [['치수 확인', '김 과장 <회신> 대기', '1. 도면 A&B']]);
+    assertEqual(sub.next, [[]], '두 항목에 나오면 메모는 한 번만');
+    assert(W.reportToText(r).includes('\n   · 치수 확인\n'), '글');
+    const xml = Docx.buildReportXml(r);
+    assert(xml.includes('김 과장 &lt;회신&gt; 대기') && xml.includes('도면 A&amp;B'), 'Word');
+    assert(!new DOMParser().parseFromString(xml, 'application/xml').querySelector('parsererror'), 'XML 형식');
+    const off = W.buildWeeklyReport({ todos, weekStart: TODAY, today: TODAY, notes: false });
+    assert(off.sections.every((x) => x.items.every((i) => i.sub.length === 0)), '끄기');
+  });
+
   test('주간보고 글: 빈 항목은 없음', () => {
     const r = W.buildWeeklyReport({ todos: [], weekStart: TODAY, today: TODAY });
     const text = W.reportToText(r);

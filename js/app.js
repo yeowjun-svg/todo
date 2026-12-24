@@ -8,6 +8,7 @@
   const Core = window.TodoCore;
   const STORAGE_KEY = 'todo-app/todos/v1';
   const SORT_KEY = 'todo-app/sort/v1'; // 'due'(마감일순, 기본) | 'manual'(직접 정렬)
+  const MEMOS_KEY = 'todo-app/memos-open/v1'; // 메모 모두 펼치기(이 기기에만)
   const HOLD_AFTER_COMPLETE_MS = 900; // 마감일순에서 완료한 항목이 아래로 내려가기 전 잠시 자리를 지키는 시간
   const FLIP_MS = 300;
   const UNDO_TIMEOUT_MS = 6000;
@@ -31,6 +32,8 @@
     timeInput: byId('new-todo-time'),
     preview: byId('composer-preview'),
     tagBar: byId('tag-bar'),
+    memoBar: byId('memo-bar'),
+    memoToggle: byId('memo-toggle'),
     listHead: byId('list-head'),
     listTitle: byId('list-title'),
     sortButtons: Array.from(document.querySelectorAll('[data-sort]')),
@@ -118,6 +121,7 @@
   let query = ''; // 검색어 원문
   let terms = []; // 검색 키워드(소문자)
   let sortMode = loadSortMode();
+  let memosOpen = loadMemosOpen(); // 목록에서 메모를 모두 펼쳐 보는 중
   const holding = new Map(); // 방금 완료돼 잠시 제자리를 지키는 항목: id → timer
   let skipFlip = false; // 끌어서 놓을 때는 자체 애니메이션을 쓰므로 FLIP 생략
   let openSwipeLi = null; // 왼쪽으로 밀어 버튼이 열린 항목
@@ -208,6 +212,24 @@
     }
   }
 
+  function loadMemosOpen() {
+    try {
+      return window.localStorage.getItem(MEMOS_KEY) === 'on';
+    } catch {
+      return false;
+    }
+  }
+
+  function setMemosOpen(open) {
+    memosOpen = open;
+    try {
+      window.localStorage.setItem(MEMOS_KEY, open ? 'on' : 'off');
+    } catch {
+      /* 저장소를 못 써도 이번 세션 동안은 적용 */
+    }
+    render();
+  }
+
   function setSortMode(mode) {
     if (mode === sortMode) return;
     sortMode = mode;
@@ -291,6 +313,7 @@
         collectHolding();
         const visible = orderedTodos().filter((todo) => shown.has(todo.id) || lingering.has(todo.id));
         renderList(visible);
+        renderMemoBar(visible);
         matched = shown.size;
       }
       renderTagBar(archiveView);
@@ -301,6 +324,14 @@
     } finally {
       rendering = false;
     }
+  }
+
+  /** [메모 모두 펼치기] 버튼: 지금 목록에 메모가 있을 때만 보인다. */
+  function renderMemoBar(visible) {
+    const count = visible.filter((todo) => todo.notes.trim()).length;
+    els.memoBar.hidden = count === 0;
+    els.memoToggle.setAttribute('aria-pressed', String(memosOpen));
+    els.memoToggle.textContent = memosOpen ? '메모 모두 접기' : `메모 모두 펼치기 (${count})`;
   }
 
   /** 보드: 검색어·태그에 맞는 할 일을 지금 정렬 순서로 넘긴다(board.js가 그린다). 맞는 건수를 돌려준다. */
@@ -514,6 +545,12 @@
     li.querySelector('.delete-btn').setAttribute('aria-label', `‘${todo.title}’ 삭제`);
     li.querySelector('.postpone-btn').setAttribute('aria-label', `‘${todo.title}’ 하루 미루기`);
     li.querySelector('.swipe-label').textContent = todo.completed ? '완료 취소' : '완료';
+
+    const memo = li.querySelector('.todo-notes');
+    const memoText = todo.notes.trim();
+    // 접어 두었어도 검색어가 메모에 있으면 왜 검색됐는지 보이도록 펼쳐 준다
+    memo.hidden = !memoText || !(memosOpen || (terms.length > 0 && Core.findMatches(memoText, terms).length > 0));
+    if (!memo.hidden) setHighlighted(memo, memoText);
 
     updateSubtasks(li, todo);
 
@@ -1556,6 +1593,7 @@
   els.dueInput.addEventListener('change', renderPreview);
   els.timeInput.addEventListener('change', renderPreview);
 
+  els.memoToggle.addEventListener('click', () => setMemosOpen(!memosOpen));
   els.tagBar.addEventListener('click', (event) => {
     const chip = event.target.closest('.tag-chip');
     if (chip) setTagFilter(chip.dataset.tag || null);
@@ -1598,6 +1636,11 @@
     const button = event.target.closest('button');
     if (!button) {
       // 행의 빈 곳이나 제목을 누르면 그 할 일을 선택해 왼쪽 메모에 띄운다.
+      if (event.target.closest('.todo-notes')) {
+        // 글을 끌어 고르는 중이면 창을 열지 않는다(복사할 수 있게)
+        if (window.getSelection().isCollapsed) selectTodo(li.dataset.id, { focusMemo: true });
+        return;
+      }
       if (event.target.closest('.todo-row') && !event.target.closest('input, a, .edit-form')) selectTodo(li.dataset.id);
       return;
     }
