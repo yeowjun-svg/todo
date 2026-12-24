@@ -765,6 +765,24 @@ button {
   color: var(--accent);
 }
 
+.pin-btn:hover,
+.pin-btn[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+.pin-btn[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+
+.todo.pinned .todo-title::before {
+  content: "📌 ";
+  font-size: 0.85em;
+}
+
+.todo.completed .pin-btn {
+  display: none;
+}
+
 .postpone-btn:hover {
   background: var(--warning-soft);
   color: var(--warning);
@@ -4038,6 +4056,48 @@ body[data-view="report"] .layout > .page {
   border-radius: 8px;
   color: inherit;
   text-decoration: none;
+}
+
+.nt-list > li {
+  position: relative;
+}
+
+.nt-item-title {
+  padding-right: 34px;
+}
+
+.nt-item-pin {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font-size: 13px;
+  opacity: 0.35;
+  filter: grayscale(1);
+  cursor: pointer;
+}
+
+.nt-item-pin:hover,
+.nt-item-pin:focus-visible,
+.nt-item-pin[aria-pressed="true"] {
+  opacity: 1;
+  filter: none;
+}
+
+.nt-locked {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--surface-muted);
+  font-size: 13px;
+}
+
+.jr-blocks.is-locked .jr-handle {
+  display: none;
 }
 
 .nt-item:hover {

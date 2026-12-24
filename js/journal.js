@@ -78,6 +78,8 @@
     ntNotebook: byId('nt-notebook'),
     ntTags: byId('nt-tags'),
     ntPin: byId('nt-pin'),
+    ntLock: byId('nt-lock'),
+    ntLocked: byId('nt-locked'),
     ntSub: byId('nt-sub'),
     ntSaveStatus: byId('nt-save-status'),
     ntHome: byId('nt-home'),
@@ -175,6 +177,12 @@
   function openNote() {
     const id = noteIdOf(date);
     return id ? notes.notes[id] || null : null;
+  }
+
+  /** 열린 노트가 잠겨 있는지(잠기면 읽기만) */
+  function isLocked() {
+    const note = openNote();
+    return Boolean(note && note.locked);
   }
 
   function go(target) {
@@ -436,7 +444,8 @@
     els.pageTools.hidden = !blocks;
     els.page.hidden = Boolean(results);
     els.blocks.hidden = !blocks;
-    els.foot.hidden = !blocks;
+    els.foot.hidden = !blocks || isLocked();
+    els.blocks.classList.toggle('is-locked', isLocked());
     renderNoteHead();
   }
 
@@ -468,6 +477,7 @@
   }
 
   function makeEditable(el) {
+    if (isLocked()) return; // 읽기만
     if (plaintextOnly) {
       try {
         el.contentEditable = 'plaintext-only';
@@ -499,7 +509,7 @@
     if (block.type === 'divider') {
       const hr = document.createElement('div');
       hr.className = 'jr-divider';
-      hr.tabIndex = 0;
+      if (!isLocked()) hr.tabIndex = 0;
       hr.setAttribute('role', 'separator');
       hr.setAttribute('aria-label', '구분선 (Backspace로 삭제)');
       row.append(hr);
@@ -517,6 +527,7 @@
       check.type = 'checkbox';
       check.className = 'jr-check';
       check.checked = block.checked;
+      check.disabled = isLocked();
       check.setAttribute('aria-label', block.text.trim() ? `‘${J.planTitle(block.text)}’ 완료` : '완료');
       row.append(check);
     }
@@ -568,7 +579,15 @@
     if (document.activeElement !== els.ntTags) els.ntTags.value = note.tags.join(', ');
     renderUpnote(note);
     els.ntPin.setAttribute('aria-pressed', String(note.pinned));
-    els.ntPin.textContent = note.pinned ? '📌 고정됨' : '고정';
+    els.ntPin.textContent = note.pinned ? '📌 맨 위에 고정됨' : '📌 맨 위에 고정';
+    els.ntLock.setAttribute('aria-pressed', String(isLocked()));
+    els.ntLock.textContent = isLocked() ? '🔒 잠김 · 풀기' : '🔓 잠금';
+    els.ntLocked.hidden = !isLocked();
+    els.ntTitle.readOnly = isLocked();
+    els.ntTags.readOnly = isLocked();
+    els.upImport.disabled = isLocked();
+    els.upUndo.disabled = isLocked();
+    if (isLocked()) els.upImportForm.hidden = true;
     const bits = [];
     const path = N.notebookPath(notes, note.notebookId);
     if (path) bits.push(path);
@@ -658,7 +677,7 @@
         if (note.id === openId) a.setAttribute('aria-current', 'page');
         const title = document.createElement('span');
         title.className = 'nt-item-title';
-        title.textContent = (note.pinned ? '📌 ' : '') + N.displayTitle(note);
+        title.textContent = (note.locked ? '🔒 ' : '') + N.displayTitle(note);
         const text = document.createElement('span');
         text.className = 'nt-item-text';
         text.textContent = N.summary(note, 50);
@@ -670,7 +689,15 @@
         a.append(title);
         if (text.textContent) a.append(text);
         a.append(meta);
-        li.append(a);
+        const pin = document.createElement('button');
+        pin.type = 'button';
+        pin.className = 'nt-item-pin';
+        pin.dataset.id = note.id;
+        pin.textContent = '📌';
+        pin.title = note.pinned ? '맨 위 고정 풀기' : '맨 위에 고정';
+        pin.setAttribute('aria-pressed', String(note.pinned));
+        pin.setAttribute('aria-label', `‘${N.displayTitle(note)}’ 맨 위에 고정`);
+        li.append(a, pin);
         return li;
       })
     );
@@ -956,7 +983,7 @@
   function applyImport(mode) {
     const note = openNote();
     const plan = importPlan();
-    if (!note || !plan || !plan.blocks.length || !blocks) return;
+    if (!note || !plan || !plan.blocks.length || !blocks || isLocked()) return;
     flush();
     importUndo = { noteId: note.id, blocks: structuredClone(blocks), tags: note.tags.slice() };
     const kept = mode === 'append' ? blocks.filter((b, i) => i < blocks.length - 1 || b.type === 'divider' || b.text.trim()) : [];
@@ -972,7 +999,7 @@
 
   function undoImport() {
     const note = openNote();
-    if (!note || !importUndo || importUndo.noteId !== note.id) return;
+    if (!note || !importUndo || importUndo.noteId !== note.id || isLocked()) return;
     blocks = structuredClone(importUndo.blocks);
     const tags = importUndo.tags;
     importUndo = null;
@@ -1071,7 +1098,7 @@
     }
     event.preventDefault();
     clearAllSelected();
-    if (key === 'backspace' || key === 'delete') {
+    if ((key === 'backspace' || key === 'delete') && !isLocked()) {
       clearPage();
       return;
     }
@@ -1894,7 +1921,7 @@
   els.deleteBtn.addEventListener('click', async () => {
     flush();
     const note = openNote();
-    if (!note) return;
+    if (!note || note.locked) return;
     const ok = await ask({ title: `‘${N.displayTitle(note)}’ 노트를 삭제할까요?`, message: '되돌릴 수 없어요.', ok: '삭제', danger: true });
     if (!ok) return;
     notes = N.deleteNote(notes, note.id);
@@ -1989,6 +2016,28 @@
   els.ntPin.addEventListener('click', () => {
     const note = openNote();
     if (note) updateOpenNote({ pinned: !note.pinned });
+  });
+  els.ntLock.addEventListener('click', () => {
+    if (!openNote()) return;
+    flush(); // 고치던 내용을 저장한 다음 잠근다
+    clearAllSelected();
+    closeSlash();
+    closeMenu();
+    const lock = !isLocked();
+    updateOpenNote({ locked: lock });
+    renderBlocks();
+    setStatus(lock ? '잠갔어요 · 고치거나 지울 수 없어요' : '잠금을 풀었어요');
+  });
+  els.ntList.addEventListener('click', (event) => {
+    const button = event.target.closest('.nt-item-pin');
+    if (!button) return;
+    flush();
+    const id = button.dataset.id;
+    notes = N.updateNote(notes, id, { pinned: !notes.notes[id].pinned });
+    saveNotes();
+    renderNotesSide();
+    if (isNote(date)) renderNoteHead();
+    els.ntList.querySelector(`.nt-item-pin[data-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
   });
 
   els.ntBooks.addEventListener('click', (event) => {
@@ -2136,7 +2185,7 @@
     notes = N.loadStore(storage, NOTES_KEY);
     if (date === null) return;
     const editing = els.blocks.contains(document.activeElement) || document.activeElement === els.ntTitle || document.activeElement === els.ntTags;
-    if (!editing || !openNote()) {
+    if (!editing || !openNote() || isLocked()) {
       const current = date;
       date = null;
       open(current);

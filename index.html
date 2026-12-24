@@ -7,14 +7,14 @@
   <meta name="description" content="간단하고 빠른 할 일 관리 앱">
   <title>할 일</title>
   <!-- 앱 버전: scripts/bump-version.sh로만 바꾼다(아래 ?v= 값·화면 표시와 함께 바뀜) -->
-  <meta name="app-version" content="2026.12.24.0903">
+  <meta name="app-version" content="2026.12.24.0920">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230062ff'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <!-- 글꼴: Inter(본문)·Mona Sans(제목) + 한글용 Pretendard. 오프라인이면 시스템 글꼴로 대체된다. -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Mona+Sans:wght@500;600;700&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-  <link rel="stylesheet" href="css/style.css?v=2026.12.24.0903">
+  <link rel="stylesheet" href="css/style.css?v=2026.12.24.0920">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -274,8 +274,10 @@
                   <span>태그</span>
                   <input id="nt-tags" type="text" placeholder="쉼표로 구분 (예: 고객사, 부적합)" autocomplete="off">
                 </label>
-                <button class="btn-tool nt-pin" id="nt-pin" type="button" aria-pressed="false">고정</button>
+                <button class="btn-tool nt-pin" id="nt-pin" type="button" aria-pressed="false">📌 맨 위에 고정</button>
+                <button class="btn-tool nt-pin" id="nt-lock" type="button" aria-pressed="false" title="잠그면 고치거나 삭제할 수 없어요">🔓 잠금</button>
               </div>
+              <p class="nt-locked" id="nt-locked" hidden>🔒 잠긴 노트예요. 고치거나 삭제하려면 [잠김 · 풀기]를 눌러 주세요.</p>
               <!-- 업노트: 보내기 · 연결된 업노트 노트 열기 · 링크로 연결 -->
               <div class="nt-meta up-row">
                 <button class="btn-tool" id="up-send" type="button">업노트로 보내기</button>
@@ -431,7 +433,7 @@
 
     <p class="hint hint-pointer">더블클릭으로 수정 · 좌우로 끌어서 완료/미루기·삭제 · 위아래로 끌어서 순서 변경 (<kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd>)</p>
     <p class="hint hint-touch">오른쪽으로 밀면 완료 · 왼쪽으로 밀면 미루기·삭제 · 길게 눌러 끌면 순서 변경</p>
-    <p class="app-version">버전 <span id="app-version">2026.12.24.0903</span></p>
+    <p class="app-version">버전 <span id="app-version">2026.12.24.0920</span></p>
   </div>
 
   <!-- 오른쪽: 월 달력(마감일 기준) -->
@@ -609,6 +611,12 @@
             </div>
           </div>
           <div class="todo-actions">
+            <button class="icon-btn pin-btn" type="button" title="맨 위에 고정" aria-pressed="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                   stroke-linejoin="round" aria-hidden="true" focusable="false">
+                <path d="M9 3h6l-1 7 4 4H6l4-4Z"/><path d="M12 14v7"/>
+              </svg>
+            </button>
             <button class="icon-btn subtask-btn" type="button" title="단계 나누기" aria-expanded="false">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
                    stroke-linejoin="round" aria-hidden="true" focusable="false">
@@ -673,21 +681,21 @@
     </li>
   </template>
 
-  <script src="js/version.js?v=2026.12.24.0903"></script>
-  <script src="js/todo-core.js?v=2026.12.24.0903"></script>
-  <script src="js/docx-template.js?v=2026.12.24.0903"></script>
-  <script src="js/docx-export.js?v=2026.12.24.0903"></script>
-  <script src="js/journal-core.js?v=2026.12.24.0903"></script>
-  <script src="js/notes-core.js?v=2026.12.24.0903"></script>
-  <script src="js/upnote-core.js?v=2026.12.24.0903"></script>
-  <script src="js/work-core.js?v=2026.12.24.0903"></script>
-  <script src="js/app.js?v=2026.12.24.0903"></script>
-  <script src="js/journal.js?v=2026.12.24.0903"></script>
-  <script src="js/push.js?v=2026.12.24.0903"></script>
-  <script src="js/work.js?v=2026.12.24.0903"></script>
-  <script src="js/sync-config.js?v=2026.12.24.0903"></script>
-  <script src="js/sync-core.js?v=2026.12.24.0903"></script>
-  <script src="js/backup-core.js?v=2026.12.24.0903"></script>
-  <script src="js/sync.js?v=2026.12.24.0903"></script>
+  <script src="js/version.js?v=2026.12.24.0920"></script>
+  <script src="js/todo-core.js?v=2026.12.24.0920"></script>
+  <script src="js/docx-template.js?v=2026.12.24.0920"></script>
+  <script src="js/docx-export.js?v=2026.12.24.0920"></script>
+  <script src="js/journal-core.js?v=2026.12.24.0920"></script>
+  <script src="js/notes-core.js?v=2026.12.24.0920"></script>
+  <script src="js/upnote-core.js?v=2026.12.24.0920"></script>
+  <script src="js/work-core.js?v=2026.12.24.0920"></script>
+  <script src="js/app.js?v=2026.12.24.0920"></script>
+  <script src="js/journal.js?v=2026.12.24.0920"></script>
+  <script src="js/push.js?v=2026.12.24.0920"></script>
+  <script src="js/work.js?v=2026.12.24.0920"></script>
+  <script src="js/sync-config.js?v=2026.12.24.0920"></script>
+  <script src="js/sync-core.js?v=2026.12.24.0920"></script>
+  <script src="js/backup-core.js?v=2026.12.24.0920"></script>
+  <script src="js/sync.js?v=2026.12.24.0920"></script>
 </body>
 </html>

@@ -71,6 +71,7 @@
       blocks: blocks.length ? blocks : [J.createBlock('text')],
       createdAt: time(value.createdAt),
       updatedAt: time(value.updatedAt),
+      ...(value.locked === true ? { locked: true } : {}), // 잠근 노트에만 있는 칸(없는 노트의 동기화 해시를 바꾸지 않게)
     };
   }
 
@@ -226,17 +227,23 @@
   }
 
   /**
-   * 노트를 고친다. patch: { title, notebookId, tags, pinned, blocks } 중 일부.
+   * 노트를 고친다. patch: { title, notebookId, tags, pinned, locked, blocks } 중 일부.
+   * 잠긴 노트는 제목·태그·본문을 바꾸지 않는다(고정·노트북 옮기기·잠금 풀기는 된다).
+   * 고정·잠금만 바꾸면 고친 시각은 그대로 둔다.
    * 바뀐 것이 없으면 원래 저장소를 그대로 돌려준다.
    */
-  function updateNote(store, id, patch, now = Date.now()) {
+  function updateNote(store, id, changes, now = Date.now()) {
     const note = store.notes[id];
     if (!note) return store;
+    const patch = { ...changes };
+    if (note.locked && patch.locked !== false) for (const key of ['title', 'tags', 'blocks']) delete patch[key];
     const next = { ...note };
     if ('title' in patch) next.title = cleanTitle(patch.title);
     if ('notebookId' in patch) next.notebookId = patch.notebookId && store.notebooks[patch.notebookId] ? patch.notebookId : null;
     if ('tags' in patch) next.tags = Core.normalizeTags(patch.tags);
     if ('pinned' in patch) next.pinned = patch.pinned === true;
+    if (patch.locked === true) next.locked = true;
+    else if ('locked' in patch) delete next.locked;
     if ('journalDate' in patch) next.journalDate = Core.normalizeDueDate(patch.journalDate);
     if ('upnoteId' in patch) next.upnoteId = cleanUpnoteId(patch.upnoteId);
     if ('upnoteSentAt' in patch) next.upnoteSentAt = Number.isFinite(patch.upnoteSentAt) ? patch.upnoteSentAt : null;
@@ -244,16 +251,17 @@
       const blocks = J.sanitizeBlocks(patch.blocks);
       next.blocks = blocks.length ? blocks : [J.createBlock('text')];
     }
-    const same = ['title', 'notebookId', 'pinned', 'journalDate', 'upnoteId', 'upnoteSentAt'].every((k) => next[k] === note[k]) &&
+    const same = ['title', 'notebookId', 'journalDate', 'upnoteId', 'upnoteSentAt'].every((k) => next[k] === note[k]) &&
       JSON.stringify(next.tags) === JSON.stringify(note.tags) &&
       JSON.stringify(next.blocks) === JSON.stringify(note.blocks);
-    if (same) return store;
-    next.updatedAt = now;
+    if (same && next.pinned === note.pinned && next.locked === note.locked) return store;
+    if (!same) next.updatedAt = now;
     return { ...store, notes: { ...store.notes, [id]: next } };
   }
 
+  /** 노트를 지운다. 잠긴 노트는 지우지 않는다. */
   function deleteNote(store, id) {
-    if (!store.notes[id]) return store;
+    if (!store.notes[id] || store.notes[id].locked) return store;
     const notes = { ...store.notes };
     delete notes[id];
     return { ...store, notes };
