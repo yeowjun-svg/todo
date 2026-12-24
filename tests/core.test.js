@@ -453,6 +453,30 @@
     assertEqual(r[1].pinned, true, '다음 회차도 고정');
   });
 
+  test('우선순위: 높음·낮음만 저장, 정렬, 빠른 입력, 반복 회차', () => {
+    const add = (list, id, priority, dueDate = null) => Core.addTodo(list, id, { id, priority, dueDate });
+    let t = add(add(add(add([], 'd', 'low', TODAY), 'c', null), 'b', 'high'), 'a', 'high', TODAY);
+    assert(!('priority' in t.find((x) => x.id === 'c')) && !('priority' in Core.sanitizeTodos([{ id: 'a', title: 'a', priority: 'x' }])[0]));
+    const order = (list) => Core.sortByPriority(list).map((x) => x.id).join('');
+    assertEqual([order(t), order(Core.toggleTodo(t, 'a'))], ['abcd', 'bcda']);
+    assertEqual(Core.sanitizeTodos(t)[0].priority, 'high');
+    assert(Core.updateTodo(t, 'a', { priority: 'high' }) === t, '같으면 원본');
+    assertEqual(Core.updateTodo(t, 'a', { title: 'z' })[0].priority, 'high', '다른 칸만 바꾸면 유지');
+    assert(!('priority' in Core.updateTodo(t, 'a', { priority: null })[0]), '보통이면 칸을 없앤다');
+    const p = Core.parseQuickInput('내일 보고서 !높음', TODAY);
+    assertEqual([p.title, p.priority, Core.parseQuickInput('서둘러!높음', TODAY).priority], ['보고서', 'high', null]);
+    const r = Core.applyRepeats(Core.toggleTodo(Core.addTodo([], 'r', { id: 'r', dueDate: TODAY, repeat: 'weekly', priority: 'low' }), 'r'), Date.now(), TODAY);
+    assertEqual(r[1].priority, 'low');
+  });
+
+  test('노트에서 온 할 일: noteId는 있을 때만, 반복 회차에도', () => {
+    let r = Core.addTodo([], '회의', { id: 'r', dueDate: TODAY, repeat: 'weekly', noteId: 'n1' });
+    assert(!('noteId' in Core.addTodo([], 'x')[0]) && !('noteId' in Core.sanitizeTodos([{ id: 'a', title: 'a', noteId: 3 }])[0]), '없으면 칸도 없다');
+    assertEqual(Core.sanitizeTodos(r)[0].noteId, 'n1');
+    r = Core.applyRepeats(Core.toggleTodo(r, 'r'), Date.now(), TODAY);
+    assertEqual(r[1].noteId, 'n1');
+  });
+
   test('빠른 입력: 시각', () => {
     const p = (text, now) => {
       const r = Core.parseQuickInput(text, TODAY, now);

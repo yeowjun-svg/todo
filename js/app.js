@@ -199,7 +199,8 @@
 
   function loadSortMode() {
     try {
-      return window.localStorage.getItem(SORT_KEY) === 'manual' ? 'manual' : 'due';
+      const mode = window.localStorage.getItem(SORT_KEY);
+      return mode === 'manual' || mode === 'priority' ? mode : 'due';
     } catch {
       return 'due';
     }
@@ -216,25 +217,27 @@
     render();
   }
 
-  /** 화면에 보일 순서. 마감일순이면 정렬하고, 직접 정렬이면 저장된 순서 그대로. 고정한 일은 언제나 맨 위. */
+  /** 화면에 보일 순서. 마감일순·우선순위순이면 정렬하고, 직접 정렬이면 저장된 순서 그대로. 고정한 일은 언제나 맨 위. */
   function orderedTodos() {
-    return Core.pinnedFirst(sortMode === 'due' ? Core.sortByDue(todos, holding) : todos, holding);
+    const sorted = sortMode === 'due' ? Core.sortByDue(todos, holding)
+      : sortMode === 'priority' ? Core.sortByPriority(todos, holding) : todos;
+    return Core.pinnedFirst(sorted, holding);
   }
 
   /**
-   * 마감일순 화면에서 손으로 순서를 옮기면, 지금 보이는 순서를 기준으로 직접 정렬로 전환한다.
+   * 마감일순·우선순위순 화면에서 손으로 순서를 옮기면, 지금 보이는 순서를 기준으로 직접 정렬로 전환한다.
    * 옮기기 계산의 바탕이 될 배열을 돌려준다.
    */
   function baseForManualMove() {
     const base = orderedTodos();
-    if (sortMode !== 'due') return base;
+    if (sortMode === 'manual') return base;
     sortMode = 'manual';
     try {
       window.localStorage.setItem(SORT_KEY, 'manual');
     } catch {
       /* 무시 */
     }
-    setTimeout(() => announce('직접 정렬로 바뀌었어요. 마감일순으로 돌아가려면 위의 ‘마감일순’을 누르세요.'), 400);
+    setTimeout(() => announce('직접 정렬로 바뀌었어요. 되돌리려면 목록 위에서 정렬을 다시 고르세요.'), 400);
     return base;
   }
 
@@ -318,7 +321,7 @@
   /** 마감일순에서 방금 완료한 항목은 체크 애니메이션이 보이도록 잠깐 제자리에 두었다가 아래로 보낸다. */
   function collectHolding() {
     for (const [id, li] of itemEls) {
-      if (holding.has(id) || sortMode !== 'due' || reducedMotion.matches) continue;
+      if (holding.has(id) || sortMode === 'manual' || reducedMotion.matches) continue;
       const todo = findTodo(id);
       if (!todo || !todo.completed || li.dataset.completed !== 'false') continue;
       holding.set(id, setTimeout(() => {
@@ -433,6 +436,11 @@
     li.querySelector('.todo-memo').hidden = !todo.notes;
     const status = li.querySelector('.todo-status');
     status.hidden = Core.getStatus(todo) !== 'doing';
+    const priority = li.querySelector('.todo-priority');
+    priority.hidden = !todo.priority;
+    priority.dataset.level = todo.priority || '';
+    priority.textContent = Core.PRIORITY_LABELS[todo.priority] || '';
+    priority.title = todo.priority ? '우선순위 ' + priority.textContent : '';
     const repeat = li.querySelector('.todo-repeat');
     repeat.hidden = !todo.repeat;
     repeat.textContent = Core.repeatLabel(todo.repeat);
@@ -460,6 +468,9 @@
     assignee.title = todo.assignee ? '담당자: ' + todo.assignee : '';
     li.querySelector('.memo-btn').setAttribute('aria-label', `‘${todo.title}’ 메모${todo.notes ? ' (작성됨)' : ''}`);
     li.querySelector('.memo-btn').classList.toggle('has-notes', Boolean(todo.notes));
+    const noteLink = li.querySelector('.todo-note');
+    noteLink.hidden = !todo.noteId;
+    if (todo.noteId) noteLink.href = '#/notes/' + encodeURIComponent(todo.noteId);
     const pinned = todo.pinned === true && !todo.completed;
     li.classList.toggle('pinned', pinned);
     const pin = li.querySelector('.pin-btn');
@@ -617,6 +628,14 @@
       repeatSelect.append(option);
     }
     repeatLabel.append(repeatSelect);
+    const priorityLabel = document.createElement('label');
+    priorityLabel.className = 'edit-due-field';
+    priorityLabel.append('우선순위');
+    const prioritySelect = document.createElement('select');
+    prioritySelect.className = 'edit-repeat edit-priority';
+    prioritySelect.append(new Option('높음', 'high'), new Option('보통', ''), new Option('낮음', 'low'));
+    prioritySelect.value = todo.priority || '';
+    priorityLabel.append(prioritySelect);
     const tagLabel = document.createElement('label');
     tagLabel.className = 'edit-due-field edit-tags-field';
     tagLabel.append('태그');
@@ -627,7 +646,7 @@
     tagInput.placeholder = '#프로젝트 #분류';
     tagInput.setAttribute('enterkeyhint', 'done');
     tagLabel.append(tagInput);
-    extra.append(repeatLabel, tagLabel);
+    extra.append(repeatLabel, priorityLabel, tagLabel);
 
     row.append(dueLabel, timeLabel, clear, save);
     form.append(input, row, extra);
@@ -709,8 +728,10 @@
   function renderSearchStatus(matched, archiveView) {
     els.searchClear.hidden = query === '';
     els.search.closest('.search').classList.toggle('has-query', query !== '');
+    // 노트에서도 찾아 할 일 아래에 보여 준다(journal.js)
+    const noteCount = window.TodoNotes && !sectionView ? window.TodoNotes.renderFound(terms) : 0;
     els.searchStatus.textContent = terms.length
-      ? `‘${query.trim()}’ ${archiveView ? '완료한 일' : '할 일'} 검색 결과 ${matched}건`
+      ? `‘${query.trim()}’ 검색 결과: ${archiveView ? '완료한 일' : '할 일'} ${matched}건 · 노트 ${noteCount}건`
       : '';
   }
 
@@ -807,6 +828,7 @@
       parts.push(['due', '📅 ' + dueWord(due.date, due.time) + (other ? ' (고른 날짜·시간)' : '')]);
     }
     if (parsed.repeat) parts.push(['repeat', '↻ ' + Core.repeatLabel(parsed.repeat)]);
+    if (parsed.priority) parts.push(['priority', '우선순위 ' + Core.PRIORITY_LABELS[parsed.priority]]);
     for (const tag of parsed.tags) parts.push(['tag', '#' + tag]);
     const title = document.createElement('span');
     title.className = 'composer-preview-title';
@@ -1222,6 +1244,7 @@
     const dueDate = li?.querySelector('.edit-due')?.value;
     const dueTime = li?.querySelector('.edit-time')?.value;
     const repeatValue = li?.querySelector('.edit-repeat')?.value;
+    const priorityValue = li?.querySelector('.edit-priority')?.value;
     const tagsValue = li?.querySelector('.edit-tags')?.value;
     editingId = null; // 렌더링 중 발생하는 blur가 다시 저장하지 않도록 먼저 해제
 
@@ -1238,6 +1261,7 @@
           // 마감일 없이 반복을 켜면 첫 회차 날짜를 잡아 준다
           if (repeatValue && !changes.dueDate) changes.dueDate = Core.firstRepeatDate({ freq: repeatValue }, today);
         }
+        if (priorityValue !== undefined) changes.priority = priorityValue || null;
         if (tagsValue !== undefined) changes.tags = tagsValue;
         const next = Core.updateTodo(todos, id, changes);
         changed = setTodos(next, deleting ? `‘${todo.title}’ 삭제됨` : undefined);
@@ -1477,7 +1501,7 @@
     const tags = tagFilter && !parsed.tags.some((t) => t.toLowerCase() === tagFilter.toLowerCase())
       ? [...parsed.tags, tagFilter] // 태그로 거르는 중에 추가하면 그 태그를 붙인다
       : parsed.tags;
-    const next = Core.addTodo(todos, title, { id, dueDate, dueTime, tags, repeat: parsed.repeat });
+    const next = Core.addTodo(todos, title, { id, dueDate, dueTime, tags, repeat: parsed.repeat, priority: parsed.priority });
     els.input.value = '';
     els.dueInput.value = '';
     els.timeInput.value = '';
@@ -1560,7 +1584,7 @@
     const button = event.target.closest('button');
     if (!button) {
       // 행의 빈 곳이나 제목을 누르면 그 할 일을 선택해 왼쪽 메모에 띄운다.
-      if (event.target.closest('.todo-row') && !event.target.closest('input, .edit-form')) selectTodo(li.dataset.id);
+      if (event.target.closest('.todo-row') && !event.target.closest('input, a, .edit-form')) selectTodo(li.dataset.id);
       return;
     }
     const id = li.dataset.id;

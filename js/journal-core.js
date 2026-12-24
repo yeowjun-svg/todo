@@ -8,9 +8,14 @@
  *   type: 'text'|'h1'|'h2'|'h3'|'bullet'|'number'|'todo'|'quote'|'callout'|'divider',
  *   text: string,           // 줄바꿈(\n) 포함 가능, 구분선은 ''
  *   checked: boolean,       // todo 블록의 체크 상태
- *   dueDate: string|null,   // 예전 일기의 계획 날짜(노트에서는 쓰지 않음)
- *   todoId: string|null     // 예전 일기에서 등록한 할 일 id(노트에서는 쓰지 않음)
+ *   dueDate: string|null,   // 예전 일기의 계획 날짜(노트에서는 쓰지 않음 — 마감은 할 일 쪽에만 둔다)
+ *   toggle?: true,          // 토글(접었다 펴는 블록). type은 'bullet'
+ *   inside?: true,          // 바로 위 토글의 안쪽 내용(토글은 한 단계만, 토글 안에 토글은 없다)
+ *   todoId: string|null     // 이 블록에서 보낸 할 일 id. 체크는 그 할 일의 완료와 같이 움직인다
  * }
+ *
+ * 토글을 새 type으로 두지 않는 이유: 모르는 type은 예전 버전 앱이 블록째 지운다. 글머리 기호에 표시만 더하면
+ * 예전 버전에서도 글이 남는다. 접힌 상태는 노트가 아니라 기기마다 따로 둔다(journal.js).
  *
  * 변경 함수는 입력을 수정하지 않고, 바뀐 것이 없으면 입력을 그대로 돌려준다.
  */
@@ -33,6 +38,7 @@
     { type: 'h2', label: '제목 2', hint: '##', icon: 'H2', keywords: '제목2 중간제목 헤딩 heading h2' },
     { type: 'h3', label: '제목 3', hint: '###', icon: 'H3', keywords: '제목3 작은제목 헤딩 heading h3' },
     { type: 'bullet', label: '글머리 기호', hint: '-', icon: '•', keywords: '글머리 목록 리스트 불릿 bullet list' },
+    { type: 'toggle', label: '토글', hint: '>>', icon: '▸', keywords: '토글 접기 펼치기 숨기기 toggle fold' },
     { type: 'number', label: '번호 목록', hint: '1.', icon: '1.', keywords: '번호 목록 순서 숫자 number numbered list' },
     { type: 'todo', label: '할 일', hint: '[]', icon: '☐', keywords: '할일 계획 체크 체크박스 투두 todo check plan' },
     { type: 'quote', label: '인용', hint: '>', icon: '❝', keywords: '인용 인용문 quote' },
@@ -50,6 +56,7 @@
     ['1. ', 'number'],
     ['[] ', 'todo'],
     ['[ ] ', 'todo'],
+    ['>> ', 'toggle'],
     ['> ', 'quote'],
     ['! ', 'callout'],
   ]);
@@ -71,8 +78,14 @@
     return chars.length > MAX_BLOCK_TEXT ? chars.slice(0, MAX_BLOCK_TEXT).join('') : text;
   }
 
+  /** 블록 종류 이름: 토글이면 'toggle', 아니면 type 그대로 */
+  function kindOf(block) {
+    return block.toggle ? 'toggle' : block.type;
+  }
+
   function createBlock(type = 'text', text = '', extra = {}) {
-    const kind = TYPES.includes(type) ? type : 'text';
+    const toggle = type === 'toggle' || (type === 'bullet' && extra.toggle === true);
+    const kind = toggle ? 'bullet' : TYPES.includes(type) ? type : 'text';
     return {
       id: extra.id ?? Core.createId(),
       type: kind,
@@ -80,15 +93,16 @@
       checked: kind === 'todo' && extra.checked === true,
       dueDate: kind === 'todo' ? Core.normalizeDueDate(extra.dueDate) : null,
       todoId: kind === 'todo' && typeof extra.todoId === 'string' && extra.todoId ? extra.todoId : null,
+      ...(toggle ? { toggle: true } : extra.inside === true ? { inside: true } : {}),
     };
   }
 
   /**
-   * 블록 종류를 바꾼다. 할 일 블록에서 다른 종류로 바뀌면 체크가 사라진다.
+   * 블록 종류를 바꾼다. 할 일 블록에서 다른 종류로 바뀌면 체크와 할 일 연결이 사라진다(할 일은 남는다).
    */
   function convertBlock(block, type) {
-    if (!TYPES.includes(type) || block.type === type) return block;
-    return createBlock(type, block.text, { id: block.id });
+    if (!(TYPES.includes(type) || type === 'toggle') || kindOf(block) === type) return block;
+    return createBlock(type, block.text, { id: block.id, inside: block.inside });
   }
 
   /** 줄 머리 단축 표기 확인: '## 제목' → { type: 'h2', text: '제목' }. 해당 없으면 null. */
@@ -128,6 +142,7 @@
     const labels = new Map();
     let n = 0;
     blocks.forEach((block, i) => {
+      if (i > 0 && Boolean(block.inside) !== Boolean(blocks[i - 1].inside)) n = 0; // 토글 안팎은 따로 센다
       if (block.type === 'number') {
         n += 1;
         labels.set(i, n);
@@ -138,13 +153,93 @@
     return labels;
   }
 
-  /** 블록 순서 바꾸기: from 위치의 블록을 to 위치로. */
-  function moveBlock(blocks, from, to) {
-    if (from === to || from < 0 || to < 0 || from >= blocks.length || to >= blocks.length) return blocks;
-    const next = blocks.slice();
-    const [item] = next.splice(from, 1);
-    next.splice(to, 0, item);
-    return next;
+  // ---- 토글: 토글 블록 바로 뒤에 이어지는 inside 블록들이 안쪽 내용이다
+
+  /** index 토글의 안쪽 내용이 끝나는 자리(끝 다음 번호). 토글이 아니면 index + 1. */
+  function unitEnd(blocks, index) {
+    let end = index + 1;
+    if (blocks[index].toggle) while (end < blocks.length && blocks[end].inside) end += 1;
+    return end;
+  }
+
+  /** inside 블록이 들어 있는 토글의 번호. 없으면 -1. */
+  function toggleOf(blocks, index) {
+    if (!blocks[index].inside) return -1;
+    let i = index - 1;
+    while (i >= 0 && blocks[i].inside) i -= 1;
+    return i >= 0 && blocks[i].toggle ? i : -1;
+  }
+
+  /** 토글이 없어지거나 끊겨 홀로 남은 inside 표시를 지운다. */
+  function fixInside(blocks) {
+    let open = false;
+    let changed = false;
+    const next = blocks.map((block) => {
+      if (block.toggle) open = true;
+      else if (!block.inside) open = false;
+      else if (!open) {
+        changed = true;
+        const { inside: _drop, ...rest } = block;
+        return rest;
+      }
+      return block;
+    });
+    return changed ? next : blocks;
+  }
+
+  /**
+   * from의 블록을 before 앞으로 옮긴다(before는 옮기기 전 번호, 맨 끝이면 blocks.length). 토글은 안쪽 내용과 함께 옮긴다.
+   * 토글 안쪽 사이에 놓으면 안쪽 내용이 되고, 토글을 거기 놓으면 그 토글의 앞이나 뒤로 간다.
+   */
+  function moveTo(blocks, from, before) {
+    if (from < 0 || from >= blocks.length || before < 0 || before > blocks.length) return blocks;
+    const end = unitEnd(blocks, from);
+    let at = before;
+    if (blocks[from].toggle && at < blocks.length && blocks[at].inside && (at < from || at > end)) {
+      const head = toggleOf(blocks, at);
+      if (head !== -1) at = at < from ? head : unitEnd(blocks, head);
+    }
+    if (at >= from && at <= end) return blocks;
+    const unit = blocks.slice(from, end);
+    const rest = [...blocks.slice(0, from), ...blocks.slice(end)];
+    const slot = at > from ? at - unit.length : at;
+    if (!unit[0].toggle) {
+      const { inside, ...block } = unit[0];
+      const prev = rest[slot - 1];
+      const next = rest[slot];
+      const into = (next && next.inside) || (inside && prev && (prev.toggle || prev.inside));
+      unit[0] = into ? { ...block, inside: true } : block;
+    }
+    rest.splice(slot, 0, ...unit);
+    return fixInside(rest);
+  }
+
+  /** 바로 위 토글의 안쪽으로 넣는다. 넣을 토글이 없으면 그대로. */
+  function putInside(blocks, index) {
+    const prev = blocks[index - 1];
+    if (!prev || !(prev.toggle || prev.inside) || blocks[index].toggle || blocks[index].inside) return blocks;
+    return blocks.map((block, i) => (i === index ? { ...block, inside: true } : block));
+  }
+
+  /** 토글 밖(그 토글의 바로 아래)으로 뺀다. */
+  function takeOutside(blocks, index) {
+    if (!blocks[index].inside) return blocks;
+    let end = index + 1;
+    while (end < blocks.length && blocks[end].inside) end += 1;
+    const { inside: _drop, ...block } = blocks[index];
+    return [...blocks.slice(0, index), ...blocks.slice(index + 1, end), block, ...blocks.slice(end)];
+  }
+
+  /** 접힌 토글(folded: 토글 id의 Set) 때문에 보이지 않는 블록 id의 Set. */
+  function hiddenIds(blocks, folded) {
+    const hidden = new Set();
+    let closed = false;
+    for (const block of blocks) {
+      if (block.toggle) closed = folded.has(block.id);
+      else if (!block.inside) closed = false;
+      else if (closed) hidden.add(block.id);
+    }
+    return hidden;
   }
 
   // ---------------------------------------------------------------- 예전 일기 읽기
@@ -250,7 +345,7 @@
         const tight = LIST_TYPES.includes(prev) && LIST_TYPES.includes(block.type);
         out += tight ? '\n' : '\n\n';
       }
-      out += lines[i];
+      out += block.inside ? lines[i].replace(/^(?=.)/gm, '  ') : lines[i];
     });
     return out;
   }
@@ -285,7 +380,7 @@
         const tight = LIST_TYPES.includes(list[i - 1].type) && LIST_TYPES.includes(block.type);
         out += tight ? '\n' : '\n\n';
       }
-      out += line;
+      out += block.inside ? line.replace(/^(?=.)/gm, '  ') : line; // 토글 안쪽은 들여 쓴다
     });
     return out;
   }
@@ -303,7 +398,14 @@
     typeAfterSplit,
     filterCommands,
     numberLabels,
-    moveBlock,
+    kindOf,
+    unitEnd,
+    toggleOf,
+    fixInside,
+    moveTo,
+    putInside,
+    takeOutside,
+    hiddenIds,
     emptyStore,
     hasContent,
     sanitizeBlocks,

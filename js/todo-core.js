@@ -14,6 +14,8 @@
  *   doing: boolean,  // 진행 중 표시(완료면 항상 false). 상태: 미완(todo) / 진행(doing) / 완료(done)
  *   assignee: string,  // 담당자(예전 회의록 기능에서 옴, 최대 MAX_ASSIGNEE_LENGTH자)
  *   dueTime?: string,  // 마감 시각 'HH:MM'(24시간). 마감일이 있고 시간을 정했을 때만 있는 필드
+ *   priority?: 'high'|'low',  // 우선순위. 보통이면 필드가 없다
+ *   noteId?: string,  // 노트의 할 일 블록에서 보낸 할 일이면 그 노트 id
  *   pinned?: true,  // 맨 위에 고정한 할 일에만 있는 필드(dueTime과 같은 이유)
  *   journalDate: string|null,  // 예전 일기 기능에서 등록된 할 일이면 그 일기 날짜(지금은 화면에 쓰지 않음)
  *   tags: string[],  // 프로젝트·분류 태그('#' 없이, 최대 MAX_TAGS개)
@@ -40,6 +42,7 @@
   const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
   const DAY_MS = 24 * 60 * 60 * 1000;
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+  const PRIORITY_LABELS = Object.freeze({ high: '높음', low: '낮음' });
   const MAX_TAGS = 10;
   const MAX_TAG_LENGTH = 30;
   const REPEAT_FREQS = Object.freeze(['daily', 'weekdays', 'weekly', 'biweekly', 'monthly']);
@@ -181,6 +184,15 @@
     return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
   }
 
+  /** 우선순위 필드: 높음·낮음일 때만 만든다. */
+  function priorityField(value) {
+    return value === 'high' || value === 'low' ? { priority: value } : {};
+  }
+
+  function noteLink(noteId) {
+    return typeof noteId === 'string' && noteId ? { noteId } : {};
+  }
+
   /**
    * 새 할 일을 목록 맨 앞에 추가한다. 제목이 비어 있으면 원본을 돌려준다.
    * options: { id, now, dueDate, dueTime, ... }
@@ -203,6 +215,8 @@
       tags: normalizeTags(options.tags),
       repeat: normalizeRepeat(options.repeat, options.dueDate),
       repeatNextId: null,
+      ...priorityField(options.priority),
+      ...noteLink(options.noteId),
     };
     if (options.status === 'done') {
       todo.completed = true;
@@ -282,8 +296,11 @@
       } else if (p.dueDate && p.dueDate !== todo.dueDate && todo.repeat && todo.repeat.freq === 'monthly') {
         p.repeat = { freq: 'monthly', day: dateParts(p.dueDate).d }; // 매월 기준일을 새 마감일로
       }
-      const next = withDueTime({ ...todo, ...p }, 'dueTime' in changes ? changes.dueTime : todo.dueTime);
-      const same = Object.keys(p).every((key) => sameValue(todo[key], p[key])) && next.dueTime === todo.dueTime;
+      const { priority: before, ...rest } = todo;
+      const level = priorityField('priority' in changes ? changes.priority : before);
+      const next = withDueTime({ ...rest, ...p, ...level }, 'dueTime' in changes ? changes.dueTime : todo.dueTime);
+      const same = Object.keys(p).every((key) => sameValue(todo[key], p[key])) &&
+        next.dueTime === todo.dueTime && next.priority === before;
       return same ? todo : next;
     });
   }
@@ -489,6 +506,8 @@
           repeat: { ...todo.repeat },
           repeatNextId: null,
           ...(todo.pinned ? { pinned: true } : {}),
+          ...priorityField(todo.priority),
+          ...noteLink(todo.noteId),
         }, todo.dueTime);
         spawned.set(todo.id, copy);
         changed = true;
@@ -567,6 +586,7 @@
     let repeat = null;
     let repeatDate = null;
     const tags = [];
+    let priority = null;
     const take = (pattern, fn) => {
       rest = rest.replace(new RegExp(pattern, 'g'), (...m) => (fn(m) === false ? m[0] : ' '));
     };
@@ -575,6 +595,12 @@
       const tag = normalizeTag(m[1]);
       if (!tag) return false;
       if (!tags.some((t) => t.toLowerCase() === tag.toLowerCase()) && tags.length < MAX_TAGS) tags.push(tag);
+    });
+
+    // 우선순위: !높음 · !보통 · !낮음
+    take('(?<=\\s)!(높음|보통|낮음)(?=\\s)', (m) => {
+      if (priority) return false;
+      priority = { 높음: 'high', 보통: 'normal', 낮음: 'low' }[m[1]];
     });
 
     // 반복
@@ -653,11 +679,12 @@
     take('(?<=\\s)정오' + END, () => setTime(12, 0));
 
     const title = rest.replace(/\s+/g, ' ').trim();
-    if (!title) return { title: original, dueDate: null, dueTime: null, repeat: null, tags: [], found: false };
+    if (!title) return { title: original, dueDate: null, dueTime: null, repeat: null, tags: [], priority: null, found: false };
     if (repeat && !dueDate) dueDate = repeatDate || firstRepeatDate(repeat, today);
     if (dueTime && !dueDate) dueDate = dateForTime(dueTime, today, now);
     if (repeat && repeat.freq === 'monthly' && !repeat.day && dueDate) repeat = { freq: 'monthly', day: dateParts(dueDate).d };
-    return { title, dueDate, dueTime, repeat, tags, found: Boolean(dueDate || repeat || tags.length) };
+    if (priority === 'normal') priority = null;
+    return { title, dueDate, dueTime, repeat, tags, priority, found: Boolean(dueDate || repeat || tags.length || priority) };
   }
 
   // ---------------------------------------------------------------- 달력
@@ -857,6 +884,16 @@
     return sorted.every((todo, i) => todo === todos[i]) ? todos : sorted;
   }
 
+  /** 우선순위순 정렬: 높음 → 보통 → 낮음 → 완료. 같은 우선순위 안에서는 마감일순. hold는 sortByDue와 같다. */
+  function sortByPriority(todos, hold) {
+    const rank = (todo) => {
+      if (todo.completed && !(hold && hold.has(todo.id))) return 3;
+      return todo.priority === 'high' ? 0 : todo.priority === 'low' ? 2 : 1;
+    };
+    const sorted = sortByDue(todos, hold).slice().sort((a, b) => rank(a) - rank(b));
+    return sorted.every((todo, i) => todo === todos[i]) ? todos : sorted;
+  }
+
   /** 맨 위 고정을 켜고 끈다. */
   function togglePin(todos, id) {
     return updateById(todos, id, (todo) => {
@@ -929,6 +966,8 @@
         repeat: normalizeRepeat(item.repeat, item.dueDate),
         repeatNextId: typeof item.repeatNextId === 'string' && item.repeatNextId ? item.repeatNextId : null,
         ...(item.pinned === true ? { pinned: true } : {}),
+        ...priorityField(item.priority),
+        ...noteLink(item.noteId),
       }, item.dueTime));
     }
     return todos;
@@ -988,6 +1027,8 @@
     groupByDueDate,
     moveTodo,
     sortByDue,
+    sortByPriority,
+    PRIORITY_LABELS,
     togglePin,
     pinnedFirst,
     removeMany,
