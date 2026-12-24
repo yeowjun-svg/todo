@@ -894,6 +894,19 @@
     return sorted.every((todo, i) => todo === todos[i]) ? todos : sorted;
   }
 
+  /**
+   * 보드의 세 칸으로 나눈다. 할 일·진행 중은 받은 순서 그대로, 완료는 최근에 끝낸 순으로 doneLimit건까지(전체 수는 doneTotal).
+   */
+  function boardColumns(todos, doneLimit = Infinity) {
+    const done = todos.filter((todo) => todo.completed).sort((a, b) => (b.completedAt || 0) - (a.completedAt || 0));
+    return {
+      todo: todos.filter((todo) => getStatus(todo) === 'todo'),
+      doing: todos.filter((todo) => getStatus(todo) === 'doing'),
+      done: done.slice(0, doneLimit),
+      doneTotal: done.length,
+    };
+  }
+
   /** 맨 위 고정을 켜고 끈다. */
   function togglePin(todos, id) {
     return updateById(todos, id, (todo) => {
@@ -1028,6 +1041,7 @@
     moveTodo,
     sortByDue,
     sortByPriority,
+    boardColumns,
     PRIORITY_LABELS,
     togglePin,
     pinnedFirst,

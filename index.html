@@ -7,14 +7,14 @@
   <meta name="description" content="간단하고 빠른 할 일 관리 앱">
   <title>할 일</title>
   <!-- 앱 버전: scripts/bump-version.sh로만 바꾼다(아래 ?v= 값·화면 표시와 함께 바뀜) -->
-  <meta name="app-version" content="2026.12.24.0937">
+  <meta name="app-version" content="2026.12.24.0951">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230062ff'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <!-- 글꼴: Inter(본문)·Mona Sans(제목) + 한글용 Pretendard. 오프라인이면 시스템 글꼴로 대체된다. -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Mona+Sans:wght@500;600;700&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-  <link rel="stylesheet" href="css/style.css?v=2026.12.24.0937">
+  <link rel="stylesheet" href="css/style.css?v=2026.12.24.0951">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -65,6 +65,7 @@
         <span class="sync-dot" aria-hidden="true"></span><span id="sync-label">동기화 꺼짐</span>
       </button>
       <nav class="view-tabs" aria-label="화면 전환">
+        <a class="view-tab" data-view="board" href="#/board">보드</a>
         <a class="view-tab" data-view="todos" href="#/">할 일</a>
         <a class="view-tab" data-view="records" href="#/notes">기록</a>
         <a class="view-tab" data-view="report" href="#/report">주간보고</a>
@@ -121,7 +122,7 @@
           <span class="stat-value"><span data-stat="total">0</span><span class="stat-unit">건</span></span>
         </a>
         <a class="stat" href="#/active" data-filter="active">
-          <span class="stat-label">진행 중</span>
+          <span class="stat-label">남은 일</span>
           <span class="stat-value"><span data-stat="active">0</span><span class="stat-unit">건</span></span>
         </a>
         <a class="stat" href="#/completed" data-filter="completed">
@@ -230,6 +231,30 @@
         </svg>
         <p id="archive-empty-message"></p>
       </div>
+    </section>
+
+    <!-- 보드 #/board: 할 일 | 진행 중 | 완료(board.js가 그린다) -->
+    <section class="board" id="board" aria-label="보드" hidden>
+      <button class="tag-chip board-tag" id="board-tag" type="button" title="태그 거르기 해제" hidden></button>
+      <div class="board-columns">
+        <section class="board-column" data-status="todo" aria-labelledby="board-todo">
+          <h2 class="board-head" id="board-todo">할 일 <span class="board-count" data-count="todo"></span></h2>
+          <form class="board-form" id="board-form" autocomplete="off">
+            <input name="title" type="text" maxlength="200" placeholder="할 일 추가 (예: 내일 견적서 !높음)" aria-label="할 일 추가" enterkeyhint="done">
+          </form>
+          <ul class="board-list" data-list="todo"></ul>
+        </section>
+        <section class="board-column" data-status="doing" aria-labelledby="board-doing">
+          <h2 class="board-head" id="board-doing">진행 중 <span class="board-count" data-count="doing"></span></h2>
+          <ul class="board-list" data-list="doing"></ul>
+        </section>
+        <section class="board-column" data-status="done" aria-labelledby="board-done">
+          <h2 class="board-head" id="board-done">완료 <span class="board-count" data-count="done"></span></h2>
+          <ul class="board-list" data-list="done"></ul>
+          <a class="archive-link" id="board-more" href="#/completed" hidden></a>
+        </section>
+      </div>
+      <p class="board-hint">카드를 끌거나(휴대폰은 길게 눌러서) ‹ › 를 눌러 옮기세요. 순서는 할 일 화면의 정렬을 따라요.</p>
     </section>
 
     <!-- 할 일 화면에서 검색할 때 함께 찾은 노트 -->
@@ -445,7 +470,7 @@
 
     <p class="hint hint-pointer">더블클릭으로 수정 · 좌우로 끌어서 완료/미루기·삭제 · 위아래로 끌어서 순서 변경 (<kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd>)</p>
     <p class="hint hint-touch">오른쪽으로 밀면 완료 · 왼쪽으로 밀면 미루기·삭제 · 길게 눌러 끌면 순서 변경</p>
-    <p class="app-version">버전 <span id="app-version">2026.12.24.0937</span></p>
+    <p class="app-version">버전 <span id="app-version">2026.12.24.0951</span></p>
   </div>
 
   <!-- 오른쪽: 월 달력(마감일 기준) -->
@@ -712,21 +737,22 @@
     </li>
   </template>
 
-  <script src="js/version.js?v=2026.12.24.0937"></script>
-  <script src="js/todo-core.js?v=2026.12.24.0937"></script>
-  <script src="js/docx-template.js?v=2026.12.24.0937"></script>
-  <script src="js/docx-export.js?v=2026.12.24.0937"></script>
-  <script src="js/journal-core.js?v=2026.12.24.0937"></script>
-  <script src="js/notes-core.js?v=2026.12.24.0937"></script>
-  <script src="js/upnote-core.js?v=2026.12.24.0937"></script>
-  <script src="js/work-core.js?v=2026.12.24.0937"></script>
-  <script src="js/app.js?v=2026.12.24.0937"></script>
-  <script src="js/journal.js?v=2026.12.24.0937"></script>
-  <script src="js/push.js?v=2026.12.24.0937"></script>
-  <script src="js/work.js?v=2026.12.24.0937"></script>
-  <script src="js/sync-config.js?v=2026.12.24.0937"></script>
-  <script src="js/sync-core.js?v=2026.12.24.0937"></script>
-  <script src="js/backup-core.js?v=2026.12.24.0937"></script>
-  <script src="js/sync.js?v=2026.12.24.0937"></script>
+  <script src="js/version.js?v=2026.12.24.0951"></script>
+  <script src="js/todo-core.js?v=2026.12.24.0951"></script>
+  <script src="js/docx-template.js?v=2026.12.24.0951"></script>
+  <script src="js/docx-export.js?v=2026.12.24.0951"></script>
+  <script src="js/journal-core.js?v=2026.12.24.0951"></script>
+  <script src="js/notes-core.js?v=2026.12.24.0951"></script>
+  <script src="js/upnote-core.js?v=2026.12.24.0951"></script>
+  <script src="js/work-core.js?v=2026.12.24.0951"></script>
+  <script src="js/app.js?v=2026.12.24.0951"></script>
+  <script src="js/board.js?v=2026.12.24.0951"></script>
+  <script src="js/journal.js?v=2026.12.24.0951"></script>
+  <script src="js/push.js?v=2026.12.24.0951"></script>
+  <script src="js/work.js?v=2026.12.24.0951"></script>
+  <script src="js/sync-config.js?v=2026.12.24.0951"></script>
+  <script src="js/sync-core.js?v=2026.12.24.0951"></script>
+  <script src="js/backup-core.js?v=2026.12.24.0951"></script>
+  <script src="js/sync.js?v=2026.12.24.0951"></script>
 </body>
 </html>
