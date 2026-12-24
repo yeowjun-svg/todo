@@ -294,7 +294,7 @@
     const parts = [];
     if (counts.todo) parts.push(`할 일 ${counts.todo}건`);
     if (counts.meeting) parts.push(`회의록 ${counts.meeting}건`);
-    if (counts.journal) parts.push(`일기 ${counts.journal}일치`);
+    if (counts.journal) parts.push(`예전 일기 ${counts.journal}일치`);
     if (counts.note) parts.push(`노트 ${counts.note}건`);
     if (counts.notebook) parts.push(`노트북 ${counts.notebook}개`);
     return parts.join(' · ');

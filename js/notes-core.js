@@ -4,10 +4,10 @@
  * 저장소 'todo-app/notes/v1':
  *   { version, notebooks: { [id]: Notebook }, notes: { [id]: Note } }
  *   Notebook = { id, name, parentId(null=최상위), createdAt, updatedAt }   — 2단계까지(최상위 · 하위)
- *   Note     = { id, title, notebookId(null=노트북 없음), tags[], pinned, journalDate(관련 일기 'YYYY-MM-DD'|null),
+ *   Note     = { id, title, notebookId(null=노트북 없음), tags[], pinned, journalDate(옛 일기에서 온 노트면 그 날짜|null),
  *               upnoteId(연결된 업노트 노트 id|null), upnoteSentAt(업노트로 보낸 시각|null),
  *               blocks[], createdAt, updatedAt }
- * 노트 본문 블록은 일기와 같은 블록(JournalCore.createBlock)을 쓴다.
+ * 노트 본문 블록은 JournalCore.createBlock으로 만든다(이름은 예전 일기 기능에서 왔다).
  * id를 열쇠로 둔 객체라 동기화(SyncCore)에서 항목 하나씩(note:<id>, notebook:<id>) 주고받는다.
  */
 (function (global) {
@@ -332,21 +332,47 @@
     return Array.from(map.values()).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'ko'));
   }
 
-  /**
-   * 일기 → 새 노트(복사). 할 일 연결(todoId·날짜)은 빼고 체크만 남긴다(할 일이 두 번 생기지 않게).
-   * 관련 일기 날짜를 달아 두어 서로 오갈 수 있다. @returns {{store, note}}
-   */
-  function noteFromJournal(store, { date, blocks, tags = [], title = '', notebookId = null, id, now } = {}) {
-    const copied = (blocks || []).map((b) => J.createBlock(b.type, b.text, { checked: b.checked }));
-    return createNote(store, { title, notebookId, tags, journalDate: date, blocks: copied, id, now });
+  // ---------------------------------------------------------------- 예전 일기 → 노트
+
+  const OLD_JOURNAL_BOOK = 'journal-archive';
+  const OLD_JOURNAL_NAME = '예전 일기';
+  const oldJournalId = (date) => 'journal-' + date;
+
+  /** 아직 노트로 옮기지 않은 예전 일기 날짜들(내용이 있는 날만, 오래된 순). journal: JournalCore 저장소 */
+  function pendingJournals(store, journal) {
+    return Object.keys(journal.entries)
+      .filter((date) => J.hasContent(journal.entries[date]) && !store.notes[oldJournalId(date)])
+      .sort();
   }
 
-  /** 관련 일기가 date인 노트들(최근에 고친 순). */
-  function notesForDate(store, date) {
-    if (!date) return [];
-    return Object.values(store.notes)
-      .filter((note) => note.journalDate === date)
-      .sort((a, b) => b.updatedAt - a.updatedAt);
+  /**
+   * 예전 일기를 하루에 노트 하나씩 ‘예전 일기’ 노트북으로 복사한다. 일기 원본은 건드리지 않는다.
+   * 노트 id를 날짜로 정해 두어, 여러 기기에서 눌러도 동기화 뒤에 두 벌이 되지 않는다.
+   * 할 일 연결(todoId·날짜)은 빼고 체크만 남긴다. @returns {{store, moved: number}}
+   */
+  function moveJournals(store, journal, now = Date.now()) {
+    const dates = pendingJournals(store, journal);
+    if (!dates.length) return { store, moved: 0 };
+    let next = store;
+    let book = next.notebooks[OLD_JOURNAL_BOOK] ||
+      Object.values(next.notebooks).find((b) => !b.parentId && b.name === OLD_JOURNAL_NAME);
+    if (!book) {
+      const made = createNotebook(next, OLD_JOURNAL_NAME, null, { id: OLD_JOURNAL_BOOK, now });
+      if (made.store) ({ store: next, notebook: book } = made);
+    }
+    for (const date of dates) {
+      const entry = journal.entries[date];
+      next = createNote(next, {
+        id: oldJournalId(date),
+        title: `${Core.formatDateLong(date)} 일기`,
+        notebookId: book ? book.id : null,
+        tags: entry.tags,
+        journalDate: date,
+        blocks: entry.blocks.map((b) => J.createBlock(b.type, b.text, { checked: b.checked })),
+        now: entry.updatedAt || entry.createdAt || now,
+      }).store;
+    }
+    return { store: next, moved: dates.length };
   }
 
   /**
@@ -365,20 +391,6 @@
           return text && terms.some((t) => text.includes(t));
         }),
       }));
-  }
-
-  /** 태그 목록 여러 개({tag, count}[])를 합친다(대소문자 무시, 많이 쓴 순). */
-  function combineTags(...lists) {
-    const map = new Map();
-    for (const list of lists) {
-      for (const { tag, count } of list) {
-        const key = tag.toLowerCase();
-        const item = map.get(key) || { tag, count: 0 };
-        item.count += count;
-        map.set(key, item);
-      }
-    }
-    return Array.from(map.values()).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'ko'));
   }
 
   /** 복사용 글: 제목 + 본문 */
@@ -413,10 +425,9 @@
     listNotes,
     counts,
     allTags,
-    noteFromJournal,
-    notesForDate,
+    pendingJournals,
+    moveJournals,
     searchNotes,
-    combineTags,
     noteToText,
   });
 })(globalThis);

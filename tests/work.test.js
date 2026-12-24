@@ -1,10 +1,9 @@
-/* WorkCore(브리핑·주간보고·캘린더) · JournalCore.appendToSection 단위 테스트 — tests/work.html을 브라우저로 열면 실행된다. */
+/* WorkCore(브리핑·주간보고·캘린더) 단위 테스트 — tests/work.html을 브라우저로 열면 실행된다. */
 (function () {
   'use strict';
 
   const W = window.WorkCore;
   const Core = window.TodoCore;
-  const J = window.JournalCore;
   const Docx = window.DocxExport;
   const results = [];
 
@@ -54,25 +53,6 @@
     assertEqual(b.completedToday.map((t) => t.id), ['f']);
   });
 
-  test('브리핑: 최근 일기의 남은 계획', () => {
-    const journal = {
-      entries: {
-        '2026-12-10': { blocks: [J.createBlock('todo', '오래된 계획')] },
-        '2026-12-11': {
-          blocks: [
-            J.createBlock('todo', '전화하기'),
-            J.createBlock('todo', '끝낸 일', { checked: true }),
-            J.createBlock('todo', '할 일로 등록됨', { todoId: 'z' }),
-          ],
-        },
-      },
-    };
-    const b = W.buildBriefing({ todos: [], journal, today: TODAY });
-    assert(!('meetingsToday' in b), '회의 없음');
-    assertEqual(b.journalDate, '2026-12-11');
-    assertEqual(b.journalPlans.map((p) => p.text), ['전화하기']);
-  });
-
   test('남은 일 옮기기: 기한 지난 일 → 오늘, 오늘까지 → 내일', () => {
     const todos = sampleTodos();
     const a = W.moveOverdueToToday(todos, TODAY);
@@ -80,10 +60,6 @@
     const b = W.moveRemainingToTomorrow(todos, TODAY);
     assertEqual(['a', 'b', 'c'].map((id) => b.find((t) => t.id === id).dueDate), ['2026-12-13', '2026-12-13', '2026-12-15']);
     assert(W.moveOverdueToToday([], TODAY).length === 0);
-  });
-
-  test('일기에 적을 오늘 끝낸 일', () => {
-    assertEqual(W.completedLines(sampleTodos(), TODAY), ['오늘 끝낸 일']);
   });
 
   // ---------------------------------------------------------------- 주간보고
@@ -152,23 +128,36 @@
     assert(!text.includes('VALARM'), '알림 없음');
   });
 
-  // ---------------------------------------------------------------- 일기에 덧붙이기
-
-  test('일기 구역에 덧붙이기: 빈 자리 표시는 치우고 중복은 건너뛴다', () => {
-    const blocks = J.defaultTemplate(); // 오늘 있었던 일 · (빈 글머리) · 이슈와 내 생각 …
-    const a = J.appendToSection(blocks, '오늘 있었던 일', ['견적 송부', '보고서']);
-    assertEqual(a.added, 2);
-    assertEqual(a.blocks.slice(0, 4).map((b) => [b.type, b.text]), [['h2', '오늘 있었던 일'], ['bullet', '견적 송부'], ['bullet', '보고서'], ['h2', '이슈와 내 생각']]);
-    const b = J.appendToSection(a.blocks, '오늘 있었던 일', ['보고서', '회의']);
-    assertEqual(b.added, 1);
-    assertEqual(b.blocks.slice(1, 4).map((x) => x.text), ['견적 송부', '보고서', '회의']);
-    const c = J.appendToSection(b.blocks, '오늘 있었던 일', ['회의']);
-    assert(c.blocks === b.blocks && c.added === 0, '바뀐 것 없으면 그대로');
+  test('캘린더 파일: 시각을 정한 일은 그 시각의 30분 일정, 10분 전 알림', () => {
+    let todos = Core.addTodo([], '납기 회신', { id: 't', dueDate: '2026-12-31', dueTime: '23:45' });
+    todos = Core.addTodo(todos, '종일', { id: 'd', dueDate: '2026-12-31' });
+    const { text } = W.buildIcs({ todos });
+    assert(text.includes('DTSTART;TZID=Asia/Seoul:20261231T234500\r\nDTEND;TZID=Asia/Seoul:20270101T001500'), '자정 넘김');
+    assert(text.includes('DTSTART;VALUE=DATE:20261231'), '종일 일정은 그대로');
+    assertEqual(text.split('BEGIN:VTIMEZONE').length, 2, '시간대 한 번');
+    assert(text.indexOf('BEGIN:VTIMEZONE') < text.indexOf('BEGIN:VEVENT'), '시간대가 먼저');
+    assert(text.includes('TRIGGER;RELATED=START:-PT10M') && text.includes('TRIGGER;RELATED=START:PT9H0M'), '알림');
+    assert(!W.buildIcs({ todos: [todos[0]] }).text.includes('VTIMEZONE'), '시각이 없으면 시간대 없음');
   });
 
-  test('일기 구역이 없으면 끝에 제목과 함께 만든다', () => {
-    const r = J.appendToSection([J.createBlock('text', '메모')], '오늘 있었던 일', ['A', 'A']);
-    assertEqual(r.blocks.map((b) => [b.type, b.text]), [['text', '메모'], ['h2', '오늘 있었던 일'], ['bullet', 'A']]);
+  test('시간 알림: 10분 전부터 10분 뒤까지의 오늘 할 일만', () => {
+    let todos = [];
+    for (const [id, time] of [['a', '14:00'], ['b', '14:11'], ['c', '13:49'], ['d', '13:50'], ['e', undefined]]) {
+      todos = Core.addTodo(todos, id, { id, dueDate: TODAY, dueTime: time });
+    }
+    todos = Core.addTodo(todos, 'x', { id: 'x', dueDate: '2026-12-13', dueTime: '14:00' });
+    const now = new Date(2026, 11, 12, 14, 0);
+    assertEqual(W.dueSoon(todos, now).map((t) => t.id), ['d', 'a']);
+    assertEqual(W.dueSoon(Core.toggleTodo(todos, 'a'), now).map((t) => t.id), ['d'], '완료 제외');
+  });
+
+  test('브리핑 · 주간보고: 시각순 정렬과 표시', () => {
+    let todos = Core.addTodo([], '종일', { id: 'z', dueDate: TODAY });
+    todos = Core.addTodo(todos, '늦게', { id: 'l', dueDate: TODAY, dueTime: '17:00' });
+    todos = Core.addTodo(todos, '일찍', { id: 'e', dueDate: TODAY, dueTime: '09:30' });
+    assertEqual(W.buildBriefing({ todos, today: TODAY }).dueToday.map((t) => t.id), ['e', 'l', 'z']);
+    const doing = W.buildWeeklyReport({ todos, weekStart: TODAY, today: TODAY }).sections[1].items.map((i) => i.text);
+    assertEqual(doing, ['일찍 (마감 12/12(토) 09:30)', '늦게 (마감 12/12(토) 17:00)', '종일 (마감 12/12(토))']);
   });
 
   // ---------------------------------------------------------------- 결과 출력

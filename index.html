@@ -7,14 +7,14 @@
   <meta name="description" content="간단하고 빠른 할 일 관리 앱">
   <title>할 일</title>
   <!-- 앱 버전: scripts/bump-version.sh로만 바꾼다(아래 ?v= 값·화면 표시와 함께 바뀜) -->
-  <meta name="app-version" content="2026.12.22.1756">
+  <meta name="app-version" content="2026.12.24.0903">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230062ff'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <!-- 글꼴: Inter(본문)·Mona Sans(제목) + 한글용 Pretendard. 오프라인이면 시스템 글꼴로 대체된다. -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Mona+Sans:wght@500;600;700&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-  <link rel="stylesheet" href="css/style.css?v=2026.12.22.1756">
+  <link rel="stylesheet" href="css/style.css?v=2026.12.24.0903">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -66,7 +66,7 @@
       </button>
       <nav class="view-tabs" aria-label="화면 전환">
         <a class="view-tab" data-view="todos" href="#/">할 일</a>
-        <a class="view-tab" data-view="records" href="#/journal">기록</a>
+        <a class="view-tab" data-view="records" href="#/notes">기록</a>
         <a class="view-tab" data-view="report" href="#/report">주간보고</a>
       </nav>
     </header>
@@ -76,7 +76,7 @@
       <button class="text-btn" id="update-reload" type="button">새로 고침</button>
     </p>
 
-    <!-- 오늘 브리핑: 기한 지남 · 오늘 마감 · 일기의 남은 계획 · 하루 마무리 · 도구(work.js가 채운다) -->
+    <!-- 오늘 브리핑: 기한 지남 · 오늘 마감 · 하루 마무리 · 도구(work.js가 채운다) -->
     <section class="card briefing" id="briefing" aria-labelledby="briefing-title">
       <div class="brief-head">
         <h2 class="brief-title" id="briefing-title">오늘 브리핑</h2>
@@ -95,12 +95,12 @@
         <div class="brief-notify" id="brief-notify" hidden>
           <label class="brief-notify-row">
             <input type="checkbox" id="notify-on">
-            매일 이 시각에 오늘 마감·기한 지남을 알려 주기
+            매일 이 시각에 오늘 마감·기한 지남을 알려 주기(시간을 정한 일은 10분 전에도)
             <input class="due-input brief-time" id="notify-time" type="time" value="09:00" aria-label="알림 시각">
           </label>
-          <p class="brief-note">앱(브라우저 탭)이 열려 있거나 홈 화면 앱이 켜져 있을 때 알려요. 꺼져 있어도 알림을 받으려면
-            <strong>[캘린더로 내보내기]</strong>로 받은 파일을 휴대폰 캘린더에 추가하세요(같은 시각에 일정 알림이 울려요).</p>
-          <button class="text-btn" id="notify-test" type="button">알림 미리 보기</button>
+          <p class="brief-note">동기화에 로그인한 기기는 <strong>앱을 닫아 둬도</strong> 알려요(기기마다 켜 주세요).
+            로그인하지 않으면 앱이 열려 있을 때만 알려요.</p>
+          <button class="text-btn" id="notify-test" type="button">알림 시험하기</button>
         </div>
         <p class="brief-status" id="brief-status" role="status" aria-live="polite"></p>
       </div>
@@ -160,11 +160,15 @@
     <main class="card" id="main-card">
       <form class="composer" id="new-todo-form" autocomplete="off">
         <label class="visually-hidden" for="new-todo">새 할 일</label>
-        <input class="composer-input" id="new-todo" type="text" placeholder="할 일 입력 (예: 금요일까지 견적서 #A프로젝트)"
+        <input class="composer-input" id="new-todo" type="text" placeholder="할 일 입력 (예: 금요일 오후 3시 견적서 #A프로젝트)"
                maxlength="200" autocomplete="off" autofocus aria-describedby="composer-preview">
         <label class="due-field" title="마감일 (선택)">
           <span class="visually-hidden">마감일 (선택)</span>
           <input class="due-input" id="new-todo-due" type="date">
+        </label>
+        <label class="due-field time-field" title="마감 시간 (선택)">
+          <span class="visually-hidden">마감 시간 (선택)</span>
+          <input class="due-input" id="new-todo-time" type="time">
         </label>
         <button class="btn-primary" type="submit">추가</button>
       </form>
@@ -227,31 +231,26 @@
       </div>
     </section>
 
-    <!-- 일기: 날짜별 한 페이지(#/journal/YYYY-MM-DD), 양식 편집(#/journal/template) -->
-    <section class="journal" id="journal" aria-label="일기" hidden>
+    <!-- 기록(노트): 목록 #/notes, 노트 하나 #/notes/<id> -->
+    <section class="journal" id="journal" aria-label="노트" hidden>
       <p class="notice" id="jr-storage-warning" role="alert" hidden>
-        브라우저 저장소를 사용할 수 없어 일기가 저장되지 않아요.
+        브라우저 저장소를 사용할 수 없어 노트가 저장되지 않아요.
       </p>
-      <!-- 기록: 일기 · 노트 전환과 함께 찾기 -->
       <div class="rec-bar">
-        <nav class="rec-switch" aria-label="일기·노트 전환">
-          <a class="rec-switch-btn" data-mode="journal" href="#/journal">일기</a>
-          <a class="rec-switch-btn" data-mode="notes" href="#/notes">노트</a>
-        </nav>
         <div class="search rec-search" role="search">
           <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                stroke-linecap="round" aria-hidden="true" focusable="false">
             <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
           </svg>
-          <label class="visually-hidden" for="jr-search-input">일기·노트 함께 검색</label>
-          <input class="search-input" id="jr-search-input" type="search" placeholder="일기·노트 함께 검색 (내용 · #태그)"
+          <label class="visually-hidden" for="jr-search-input">노트 검색</label>
+          <input class="search-input" id="jr-search-input" type="search" placeholder="노트 검색 (제목·내용·#태그·노트북)"
                  autocomplete="off" enterkeyhint="search">
         </div>
       </div>
 
       <div class="jr-layout">
         <div class="jr-main">
-          <!-- 검색 결과 · 모아 보기 -->
+          <!-- 검색 결과 · 태그 모아 보기 -->
           <section class="card jr-results" id="jr-results" aria-labelledby="jr-results-title" hidden>
             <div class="jr-results-head">
               <h2 class="jr-results-title" id="jr-results-title"></h2>
@@ -261,32 +260,8 @@
             <p class="mt-empty" id="jr-results-empty" hidden></p>
           </section>
 
-          <article class="card jr-page" id="jr-page" aria-labelledby="jr-date-title">
-            <div class="jr-page-bar">
-              <button class="cal-nav-btn" id="jr-prev-day" type="button" aria-label="전날 일기">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                     stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg>
-              </button>
-              <div class="jr-date-wrap">
-                <h2 class="jr-date-title" id="jr-date-title" tabindex="-1"></h2>
-                <p class="jr-date-sub"><span id="jr-date-sub"></span>
-                  <span class="mt-save-status jr-save-status" id="jr-save-status" role="status" aria-live="polite"></span></p>
-              </div>
-              <button class="cal-nav-btn" id="jr-next-day" type="button" aria-label="다음 날 일기">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                     stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 18l6-6-6-6"/></svg>
-              </button>
-            </div>
-
-            <!-- 일기 태그 (일기가 있는 날만) -->
-            <div class="jr-entry-meta" id="jr-entry-meta" hidden>
-              <label class="nt-field nt-tags-field">
-                <span>태그</span>
-                <input id="jr-tags" type="text" placeholder="쉼표로 구분 (예: 고객사, 부적합)" autocomplete="off">
-              </label>
-            </div>
-
-            <!-- 노트 머리: 제목 · 노트북 · 태그 · 고정 (노트 화면에서만) -->
+          <article class="card jr-page" id="jr-page" aria-label="노트 내용">
+            <!-- 노트 머리: 제목 · 노트북 · 태그 · 고정 -->
             <div class="nt-head" id="nt-head" hidden>
               <label class="visually-hidden" for="nt-title">노트 제목</label>
               <input class="nt-title" id="nt-title" type="text" placeholder="제목 없음" maxlength="200" autocomplete="off">
@@ -300,13 +275,6 @@
                   <input id="nt-tags" type="text" placeholder="쉼표로 구분 (예: 고객사, 부적합)" autocomplete="off">
                 </label>
                 <button class="btn-tool nt-pin" id="nt-pin" type="button" aria-pressed="false">고정</button>
-              </div>
-              <div class="nt-meta">
-                <label class="nt-field">
-                  <span>관련 일기</span>
-                  <input id="nt-journal-date" type="date">
-                </label>
-                <a class="text-btn nt-journal-link" id="nt-journal-link" href="#/journal" hidden>일기 열기 ↗</a>
               </div>
               <!-- 업노트: 보내기 · 연결된 업노트 노트 열기 · 링크로 연결 -->
               <div class="nt-meta up-row">
@@ -360,90 +328,21 @@
               <span class="jr-select-hint" id="jr-select-hint" hidden>전체 선택됨 · <kbd>Ctrl</kbd>+<kbd>C</kbd>로 복사, <kbd>Esc</kbd>로 해제</span>
               <button class="btn-tool" id="jr-select-all" type="button" title="Ctrl+A를 두 번 눌러도 돼요">전체 선택</button>
               <button class="btn-tool" id="jr-copy" type="button" title="이 페이지 내용을 복사해요">복사</button>
-              <button class="btn-tool" id="jr-to-note" type="button" title="이 일기를 노트로 복사하고 서로 연결해요" hidden>노트로 보내기</button>
-            </div>
-
-            <div class="jr-start" id="jr-start" hidden>
-              <p>이 날의 일기가 아직 없어요.</p>
-              <div class="jr-start-actions">
-                <button class="btn-primary" id="jr-start-template" type="button">양식으로 시작</button>
-                <button class="btn-secondary" id="jr-start-blank" type="button">빈 페이지로 시작</button>
-              </div>
             </div>
 
             <div class="jr-blocks" id="jr-blocks" hidden></div>
-
-            <!-- 이 일기와 연결된 노트(노트의 '관련 일기'가 이 날) -->
-            <div class="jr-linked-notes" id="jr-linked-notes" hidden>
-              <h3 class="jr-side-title">이 일기와 연결된 노트</h3>
-              <ul class="jr-linked-list" id="jr-linked-list"></ul>
-            </div>
 
             <div class="jr-page-foot" id="jr-page-foot" hidden>
               <p class="jr-help">
                 <kbd>/</kbd> 블록 메뉴 · <code>#</code> 제목 · <code>-</code> 목록 · <code>[]</code> 할 일 · <code>&gt;</code> 인용 ·
                 <kbd>Shift</kbd>+<kbd>Enter</kbd> 줄바꿈 · <kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd> 블록 옮기기
               </p>
-              <button class="text-btn danger" id="jr-delete" type="button">이 날 일기 삭제</button>
+              <button class="text-btn danger" id="jr-delete" type="button">이 노트 삭제</button>
             </div>
           </article>
         </div>
 
-        <aside class="jr-side" id="jr-side" aria-label="일기 목록과 도구">
-          <section class="card jr-cal" aria-labelledby="jr-cal-title">
-            <div class="cal-head">
-              <h2 class="panel-title cal-title" id="jr-cal-title" aria-live="polite"></h2>
-              <div class="cal-nav">
-                <button class="cal-nav-btn" id="jr-cal-prev" type="button" aria-label="이전 달">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                       stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg>
-                </button>
-                <button class="cal-today-btn" id="jr-cal-today" type="button">오늘</button>
-                <button class="cal-nav-btn" id="jr-cal-next" type="button" aria-label="다음 달">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                       stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 18l6-6-6-6"/></svg>
-                </button>
-              </div>
-            </div>
-            <div class="cal-weekdays" aria-hidden="true">
-              <span class="sun">일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span class="sat">토</span>
-            </div>
-            <div class="jr-cal-grid" id="jr-cal-grid"></div>
-            <p class="jr-cal-count" id="jr-cal-count"></p>
-          </section>
-
-          <section class="card jr-tools" aria-label="모아 보기">
-            <label class="jr-collect">
-              <span>모아 보기</span>
-              <select id="jr-collect-select">
-                <option value="">제목을 고르세요</option>
-              </select>
-            </label>
-            <h3 class="jr-side-title">최근 일기</h3>
-            <ul class="jr-recent" id="jr-recent"></ul>
-            <p class="jr-recent-empty" id="jr-recent-empty" hidden>아직 쓴 일기가 없어요.</p>
-          </section>
-
-          <section class="card jr-tools" aria-labelledby="jr-tags-title">
-            <h3 class="jr-side-title nt-first" id="jr-tags-title">태그 <span class="jr-side-note">일기·노트 함께</span></h3>
-            <div class="nt-tag-list" id="jr-tag-list"></div>
-            <p class="jr-recent-empty" id="jr-tag-empty">태그를 단 일기·노트가 없어요.</p>
-          </section>
-
-          <section class="card jr-tools" aria-label="양식과 백업">
-            <a class="text-btn jr-tool-link" id="jr-template-link" href="#/journal/template">일기 양식 고치기</a>
-            <div class="jr-backup">
-              <button class="btn-small" id="jr-export-json" type="button">JSON으로 백업</button>
-              <button class="btn-small" id="jr-export-md" type="button">마크다운으로 내보내기</button>
-              <button class="btn-small" id="jr-import" type="button">백업 불러오기</button>
-              <input id="jr-import-file" type="file" accept=".json,application/json" hidden>
-            </div>
-            <p class="jr-help">일기는 이 브라우저에만 저장돼요. 가끔 백업해 두세요.</p>
-          </section>
-        </aside>
-
-        <!-- 노트 목록과 도구 (노트 화면에서만) -->
-        <aside class="jr-side nt-side" id="nt-side" aria-label="노트 목록과 도구" hidden>
+        <aside class="jr-side nt-side" id="nt-side" aria-label="노트 목록과 도구">
           <section class="card nt-card" aria-labelledby="nt-new-label">
             <form class="nt-new" id="nt-new-form">
               <label class="nt-new-label" id="nt-new-label" for="nt-new-title">새 노트</label>
@@ -453,18 +352,16 @@
               </div>
               <p class="nt-new-where" id="nt-new-where"></p>
             </form>
-            <div class="search jr-search" role="search">
-              <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                   stroke-linecap="round" aria-hidden="true" focusable="false">
-                <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
-              </svg>
-              <label class="visually-hidden" for="nt-search">노트 검색</label>
-              <input class="search-input" id="nt-search" type="search" placeholder="노트 검색 (제목·본문·태그)"
-                     autocomplete="off" enterkeyhint="search">
-            </div>
             <h3 class="jr-side-title" id="nt-list-title">노트</h3>
             <ul class="nt-list" id="nt-list"></ul>
             <p class="jr-recent-empty" id="nt-list-empty" hidden>노트가 없어요.</p>
+          </section>
+
+          <section class="card nt-card" id="nt-old-journal" aria-labelledby="nt-old-title" hidden>
+            <h3 class="jr-side-title" id="nt-old-title">예전 일기</h3>
+            <p class="jr-help" id="nt-old-text"></p>
+            <button class="btn-small" id="nt-old-move" type="button">노트로 옮기기</button>
+            <p class="jr-help" id="nt-old-status" role="status"></p>
           </section>
 
           <section class="card nt-card" aria-labelledby="nt-books-title">
@@ -534,7 +431,7 @@
 
     <p class="hint hint-pointer">더블클릭으로 수정 · 좌우로 끌어서 완료/미루기·삭제 · 위아래로 끌어서 순서 변경 (<kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd>)</p>
     <p class="hint hint-touch">오른쪽으로 밀면 완료 · 왼쪽으로 밀면 미루기·삭제 · 길게 눌러 끌면 순서 변경</p>
-    <p class="app-version">버전 <span id="app-version">2026.12.22.1756</span></p>
+    <p class="app-version">버전 <span id="app-version">2026.12.24.0903</span></p>
   </div>
 
   <!-- 오른쪽: 월 달력(마감일 기준) -->
@@ -604,12 +501,12 @@
   <dialog class="mt-dialog sync-dialog" id="sync-dialog" aria-labelledby="sync-dialog-title">
     <h2 class="mt-dialog-title" id="sync-dialog-title">PC·휴대폰 동기화·백업</h2>
     <div id="sync-off">
-      <p class="mt-dialog-message">아직 동기화 서버가 설정되지 않았어요. 지금은 할 일·일기가 이 기기에만 저장돼요.</p>
+      <p class="mt-dialog-message">아직 동기화 서버가 설정되지 않았어요. 지금은 할 일·노트가 이 기기에만 저장돼요.</p>
       <p class="mt-dialog-message">설정 방법은 <code>docs/sync-setup.md</code>에 있어요.</p>
       <div class="mt-dialog-actions"><button class="btn-primary" type="button" data-sync-close>닫기</button></div>
     </div>
     <form class="sync-form" id="sync-form" hidden>
-      <p class="mt-dialog-message">로그인하면 이 기기의 할 일·일기가 다른 기기와 자동으로 맞춰져요.</p>
+      <p class="mt-dialog-message">로그인하면 이 기기의 할 일·노트가 다른 기기와 자동으로 맞춰져요.</p>
       <label class="sync-field">이메일
         <input id="sync-email" type="email" autocomplete="username" inputmode="email" required>
       </label>
@@ -658,7 +555,7 @@
     </div>
     <section class="sync-backup" aria-labelledby="backup-title">
       <h3 class="sync-backup-title" id="backup-title">전체 백업·옮기기</h3>
-      <p class="mt-dialog-message">할 일·일기를 파일 하나로 받거나, 받은 파일을 이 기기에 합쳐요. 이 기기에만 있는 항목은 지우지 않아요.</p>
+      <p class="mt-dialog-message">할 일·노트를 파일 하나로 받거나, 받은 파일을 이 기기에 합쳐요. 이 기기에만 있는 항목은 지우지 않아요.</p>
       <div class="sync-backup-actions">
         <button class="btn-small" id="backup-export" type="button">전체 백업 받기</button>
         <button class="btn-small" id="backup-import" type="button">백업 불러오기</button>
@@ -707,7 +604,6 @@
               <span class="todo-repeat" hidden></span>
               <span class="todo-memo" hidden>메모</span>
               <span class="todo-assignee" hidden></span>
-              <a class="todo-journal" hidden></a>
               <span class="todo-tags" hidden></span>
               <button class="subtask-summary" type="button" aria-expanded="false" hidden></button>
             </div>
@@ -777,20 +673,21 @@
     </li>
   </template>
 
-  <script src="js/version.js?v=2026.12.22.1756"></script>
-  <script src="js/todo-core.js?v=2026.12.22.1756"></script>
-  <script src="js/docx-template.js?v=2026.12.22.1756"></script>
-  <script src="js/docx-export.js?v=2026.12.22.1756"></script>
-  <script src="js/journal-core.js?v=2026.12.22.1756"></script>
-  <script src="js/notes-core.js?v=2026.12.22.1756"></script>
-  <script src="js/upnote-core.js?v=2026.12.22.1756"></script>
-  <script src="js/work-core.js?v=2026.12.22.1756"></script>
-  <script src="js/app.js?v=2026.12.22.1756"></script>
-  <script src="js/journal.js?v=2026.12.22.1756"></script>
-  <script src="js/work.js?v=2026.12.22.1756"></script>
-  <script src="js/sync-config.js?v=2026.12.22.1756"></script>
-  <script src="js/sync-core.js?v=2026.12.22.1756"></script>
-  <script src="js/backup-core.js?v=2026.12.22.1756"></script>
-  <script src="js/sync.js?v=2026.12.22.1756"></script>
+  <script src="js/version.js?v=2026.12.24.0903"></script>
+  <script src="js/todo-core.js?v=2026.12.24.0903"></script>
+  <script src="js/docx-template.js?v=2026.12.24.0903"></script>
+  <script src="js/docx-export.js?v=2026.12.24.0903"></script>
+  <script src="js/journal-core.js?v=2026.12.24.0903"></script>
+  <script src="js/notes-core.js?v=2026.12.24.0903"></script>
+  <script src="js/upnote-core.js?v=2026.12.24.0903"></script>
+  <script src="js/work-core.js?v=2026.12.24.0903"></script>
+  <script src="js/app.js?v=2026.12.24.0903"></script>
+  <script src="js/journal.js?v=2026.12.24.0903"></script>
+  <script src="js/push.js?v=2026.12.24.0903"></script>
+  <script src="js/work.js?v=2026.12.24.0903"></script>
+  <script src="js/sync-config.js?v=2026.12.24.0903"></script>
+  <script src="js/sync-core.js?v=2026.12.24.0903"></script>
+  <script src="js/backup-core.js?v=2026.12.24.0903"></script>
+  <script src="js/sync.js?v=2026.12.24.0903"></script>
 </body>
 </html>

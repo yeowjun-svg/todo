@@ -1,6 +1,6 @@
 /**
- * BackupCore — 할 일·일기 전체 백업과 불러오기의 순수 로직.
- * (회의록 기능은 없앴지만, 예전에 저장된 회의록 데이터도 잃지 않게 백업에 함께 담는다.)
+ * BackupCore — 할 일·노트 전체 백업과 불러오기의 순수 로직.
+ * (회의록·일기 기능은 없앴지만, 예전에 저장된 데이터도 잃지 않게 백업에 함께 담는다.)
  *
  * 다른 기기·다른 주소(예: 예전에 파일로 열던 앱 → 인터넷 주소의 앱)로 데이터를 옮길 때 쓴다.
  * 항목 단위 비교는 SyncCore를 그대로 쓴다: 백업에만 있는 항목은 추가, 내용이 다른 항목은
@@ -60,7 +60,8 @@
     }
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('백업 파일 형식이 아니에요.');
     if (data.app === 'todo-journal') {
-      throw new Error('일기 탭에서 받은 일기 백업이에요. 일기 탭의 [불러오기]를 써 주세요.');
+      // 예전 일기 탭에서 받은 백업: 일기와 거기서 등록한 할 일만 들어 있다. 불러온 뒤 노트로 옮길 수 있다
+      data = { ...data, app: APP };
     }
     if (data.app !== APP) throw new Error('이 앱의 전체 백업 파일이 아니에요.');
     if (typeof data.version !== 'number' || data.version > VERSION) {
@@ -127,8 +128,8 @@
     };
     part('할 일', '건', counts.todos);
     part('회의록', '건', counts.meetings);
-    part('일기', '일', counts.journal);
-    if (counts.template.added || counts.template.replaced) lines.push('일기 양식: 바꿈');
+    part('예전 일기', '일', counts.journal);
+    if (counts.template.added || counts.template.replaced) lines.push('예전 일기 양식: 바꿈');
     part('노트', '건', counts.notes);
     part('노트북', '개', counts.notebooks);
     return lines;

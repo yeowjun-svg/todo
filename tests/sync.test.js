@@ -264,9 +264,15 @@
     };
     assert(message('{깨짐').includes('JSON'), 'JSON 아님');
     assert(message('[]').includes('형식'), '배열');
-    assert(message(JSON.stringify({ app: 'todo-journal', version: 1 })).includes('일기 탭'), '일기 백업');
     assert(message(JSON.stringify({ app: 'todo-app', version: 9 })).includes('새로운 버전'), '새 버전');
     assert(BK.fileName(new Date(2026, 11, 1)) === '할일앱-전체백업-2026-12-01.json');
+  });
+
+  test('BackupCore: 예전 일기 탭의 백업도 불러온다', () => {
+    const entry = { date: '2026-12-11', blocks: [{ id: 'b', type: 'text', text: 'x' }] };
+    const parsed = BK.parseBackup(JSON.stringify({ app: 'todo-journal', version: 1, journal: { version: 1, entries: { '2026-12-11': entry }, template: null }, todos: [{ id: 't', title: 'a' }] }));
+    const plan = BK.planMerge({ todos: '[]', meetings: '[]', journal: null, notes: null }, parsed.raws);
+    assertEqual([plan.counts.journal.added, plan.counts.todos.added], [1, 1]);
   });
 
   // ---------------------------------------------------------------- 한꺼번에 지우기 막기

@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="ko"><meta charset="utf-8"><title>푸시 암호화 테스트</title>
+<pre id="out">실행 중… (http 주소로 열어야 합니다)</pre>
+<script type="module">
+import { encrypt, fromB64u, toB64u, createVapid, vapidHeader, isPushService } from '../supabase/functions/push-due/webpush.js';
+const lines = [];
+const check = (name, ok) => lines.push((ok ? 'PASS ' : 'FAIL ') + name);
+try {
+  // RFC 8291 부록 A
+  const pub = 'BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8';
+  const raw = fromB64u(pub);
+  const curve = { name: 'ECDH', namedCurve: 'P-256' };
+  const jwk = { kty: 'EC', crv: 'P-256', x: toB64u(raw.slice(1, 33)), y: toB64u(raw.slice(33)) };
+  const keys = {
+    publicKey: await crypto.subtle.importKey('raw', raw, curve, true, []),
+    privateKey: await crypto.subtle.importKey('jwk', { ...jwk, d: 'yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw' }, curve, true, ['deriveBits']),
+  };
+  const body = await encrypt('When I grow up, I want to be a watermelon',
+    'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4',
+    'BTBZMqHH6r4Tts7J_aSIgg', { keys, salt: fromB64u('DGv6ra1nlYgDCS1FRnbzlw') });
+  check('RFC 8291 예제와 같은 암호문', toB64u(body) ===
+    'DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN');
+
+  const vapid = await createVapid();
+  const header = await vapidHeader('https://fcm.googleapis.com/fcm/send/abc', vapid, 'https://example.com', 0);
+  const [, jwt, k] = /^vapid t=([^,]+), k=(.+)$/.exec(header);
+  const [h, c, s] = jwt.split('.');
+  const key = await crypto.subtle.importKey('raw', fromB64u(k), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+  check('서버 증명 서명', await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, fromB64u(s), new TextEncoder().encode(h + '.' + c)));
+  const claims = JSON.parse(atob(c.replace(/-/g, '+').replace(/_/g, '/')));
+  check('서버 증명 내용', claims.aud === 'https://fcm.googleapis.com' && claims.exp === 43200);
+  check('알려진 푸시 서버만', isPushService('https://fcm.googleapis.com/x') && !isPushService('https://fcm.googleapis.com.evil.test/x') &&
+    !isPushService('http://fcm.googleapis.com/x') && !isPushService('https://10.0.0.1/'));
+} catch (error) {
+  lines.push('FAIL ' + error);
+}
+document.getElementById('out').textContent = lines.join('\n');
+</script></html>

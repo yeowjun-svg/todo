@@ -1,7 +1,7 @@
 /**
- * 업무 도구 화면(DOM 계층). 계산은 WorkCore, 할 일은 TodoApp 창구, 일기는 JournalApp 창구로만 바꾼다.
+ * 업무 도구 화면(DOM 계층). 계산은 WorkCore, 할 일은 TodoApp 창구로만 바꾼다.
  *
- *  - 오늘 브리핑(할 일 화면 위): 기한 지남 · 오늘 마감 · 일기의 남은 계획 · 하루 마무리
+ *  - 오늘 브리핑(할 일 화면 위): 기한 지남 · 오늘 마감 · 하루 마무리
  *  - 주간 업무 보고(#/report): 글로 복사 · Word로 저장
  *  - 캘린더로 내보내기(.ics) · 마감 알림(앱이 열려 있을 때)
  */
@@ -10,14 +10,11 @@
 
   const W = window.WorkCore;
   const Core = window.TodoCore;
-  const J = window.JournalCore;
   const App = window.TodoApp;
   const Docx = window.DocxExport;
 
-  const JOURNAL_KEY = 'todo-app/journal/v1';
   const BRIEF_KEY = 'todo-app/briefing/v1'; // { collapsed } — 이 기기에만
-  const NOTIFY_KEY = 'todo-app/notify/v1'; // { enabled, time, last } — 이 기기에만
-  const JOURNAL_HEADING = '오늘 있었던 일';
+  const NOTIFY_KEY = 'todo-app/notify/v1'; // { enabled, time, last, timed, push } — 이 기기에만
   const SHOW_ITEMS = 3; // 줄마다 이름을 보여 줄 할 일 수
 
   const byId = (id) => document.getElementById(id);
@@ -70,10 +67,6 @@
     }
   }
 
-  function journal() {
-    return J.loadStore(storage, JOURNAL_KEY);
-  }
-
   function today() {
     return App.getToday();
   }
@@ -113,12 +106,6 @@
     }
   }
 
-  function dateLabel(date) {
-    const diff = Core.daysBetween(date, today());
-    if (diff === 1) return '어제';
-    return W.shortDate(date);
-  }
-
   // ---------------------------------------------------------------- 오늘 브리핑
 
   function briefState() {
@@ -134,7 +121,7 @@
       b.type = 'button';
       b.className = 'brief-link';
       b.dataset.todo = todo.id;
-      b.textContent = todo.title;
+      b.textContent = (todo.dueTime && todo.dueDate >= today() ? todo.dueTime + ' ' : '') + todo.title;
       frag.append(b);
     });
     if (list.length > SHOW_ITEMS) frag.append(` 외 ${list.length - SHOW_ITEMS}건`);
@@ -168,7 +155,7 @@
   function renderBriefing() {
     if (!isListView()) return;
     const now = today();
-    const b = W.buildBriefing({ todos: App.getTodos(), journal: journal(), today: now });
+    const b = W.buildBriefing({ todos: App.getTodos(), today: now });
     const collapsed = briefState().collapsed;
 
     const counts = [];
@@ -188,21 +175,11 @@
     if (b.dueToday.length) lines.push(line('today', `오늘 마감 ${b.dueToday.length}건`, todoLinks(b.dueToday)));
     if (b.dueTomorrow.length) lines.push(line('soon', `내일 마감 ${b.dueTomorrow.length}건`, todoLinks(b.dueTomorrow)));
     if (b.doing.length) lines.push(line('doing', `진행 중 ${b.doing.length}건`, todoLinks(b.doing)));
-    if (b.journalPlans.length) {
-      const frag = document.createDocumentFragment();
-      frag.append(b.journalPlans.slice(0, SHOW_ITEMS).map((p) => p.text).join(' · '));
-      if (b.journalPlans.length > SHOW_ITEMS) frag.append(` 외 ${b.journalPlans.length - SHOW_ITEMS}건`);
-      const a = document.createElement('a');
-      a.className = 'btn-small brief-act';
-      a.href = '#/journal/' + b.journalDate;
-      a.textContent = '일기 열기';
-      lines.push(line('journal', `${dateLabel(b.journalDate)} 일기의 남은 계획`, frag, a));
-    }
     els.lines.replaceChildren(...lines);
     els.lines.hidden = lines.length === 0;
     els.empty.hidden = lines.length > 0;
 
-    // 하루 마무리: 오늘 끝낸 일을 일기에 · 오늘까지인 남은 일을 내일로
+    // 하루 마무리: 오늘까지인 남은 일을 내일로
     const remaining = App.getTodos().filter((t) => !t.completed && t.dueDate && t.dueDate <= now);
     const parts = [];
     const title = document.createElement('span');
@@ -212,7 +189,6 @@
     const done = document.createElement('span');
     done.textContent = `오늘 끝낸 일 ${b.completedToday.length}건`;
     parts.push(done);
-    if (b.completedToday.length) parts.push(actionButton('일기에 기록', 'journal-log'));
     if (remaining.length) {
       const left = document.createElement('span');
       left.textContent = `오늘까지인 남은 일 ${remaining.length}건`;
@@ -246,18 +222,6 @@
     } else if (button.dataset.act === 'to-tomorrow') {
       const n = App.getTodos().filter((t) => !t.completed && t.dueDate && t.dueDate <= now).length;
       App.update((todos) => W.moveRemainingToTomorrow(todos, now), `오늘까지인 남은 할 일 ${n}건을 내일로 미뤘어요`);
-    } else if (button.dataset.act === 'journal-log') {
-      const lines = W.completedLines(App.getTodos(), now);
-      const added = window.JournalApp ? window.JournalApp.appendToSection(now, JOURNAL_HEADING, lines) : 0;
-      const link = document.createElement('a');
-      link.href = '#/journal/' + now;
-      link.textContent = '일기 보기';
-      els.status.replaceChildren(
-        added ? `오늘 일기의 ‘${JOURNAL_HEADING}’에 ${added}건을 적었어요. ` : '이미 모두 일기에 적혀 있어요. ',
-        link
-      );
-      clearTimeout(statusTimer);
-      statusTimer = setTimeout(() => els.status.replaceChildren(), 10000);
     }
   });
 
@@ -272,14 +236,14 @@
     }
     Docx.downloadBytes(text, `할일_캘린더_${today().replace(/-/g, '')}.ics`, 'text/calendar;charset=utf-8');
     showStatus(els.status,
-      `할 일 ${count}건을 캘린더 파일로 받았어요. 파일을 열면 휴대폰·구글·아웃룩 캘린더에 추가돼요(마감일 ${settings.time} 알림 포함). ` +
+      `할 일 ${count}건을 캘린더 파일로 받았어요. 파일을 열면 휴대폰·구글·아웃룩 캘린더에 추가돼요(마감일 ${settings.time}, 시간을 정한 일은 10분 전 알림 포함). ` +
       '바뀐 일정은 다시 내보내 주세요(자동으로 따라오게 하려면 동기화 창의 ‘구글 캘린더 구독’).');
   });
 
   // ---------------------------------------------------------------- 마감 알림
 
   function notifySettings() {
-    const s = readJson(NOTIFY_KEY, { enabled: false, time: '09:00', last: null });
+    const s = readJson(NOTIFY_KEY, { enabled: false, time: '09:00', last: null, timed: [], push: null });
     if (!/^\d{2}:\d{2}$/.test(s.time)) s.time = '09:00';
     return s;
   }
@@ -300,14 +264,15 @@
   /** 오늘 알릴 내용(없으면 null) */
   function notifyBody() {
     const b = W.buildBriefing({ todos: App.getTodos(), today: today() });
+    const name = (t) => (t.dueTime && t.dueDate === today() ? t.dueTime + ' ' : '') + t.title;
     const lines = [];
     if (b.overdue.length) lines.push(`기한 지남 ${b.overdue.length}건: ${b.overdue.slice(0, 2).map((t) => t.title).join(', ')}${b.overdue.length > 2 ? ' 외' : ''}`);
-    if (b.dueToday.length) lines.push(`오늘 마감 ${b.dueToday.length}건: ${b.dueToday.slice(0, 2).map((t) => t.title).join(', ')}${b.dueToday.length > 2 ? ' 외' : ''}`);
+    if (b.dueToday.length) lines.push(`오늘 마감 ${b.dueToday.length}건: ${b.dueToday.slice(0, 2).map(name).join(', ')}${b.dueToday.length > 2 ? ' 외' : ''}`);
     return lines.length ? lines.join('\n') : null;
   }
 
-  async function showNotification(title, body) {
-    const options = { body, tag: 'todo-brief', icon: 'icons/icon-192.png', badge: 'icons/icon-192.png' };
+  async function showNotification(title, body, tag = 'todo-brief') {
+    const options = { body, tag, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png' };
     try {
       const reg = navigator.serviceWorker && (await navigator.serviceWorker.getRegistration());
       if (reg) {
@@ -325,16 +290,70 @@
     }
   }
 
+  /** 시간을 정한 할 일: 10분 전부터 한 번씩 알린다. 이미 알린 것은 timed에 적어 둔다(시각을 바꾸면 다시 알림). */
+  function checkTimedNotify(s, now) {
+    const done = (Array.isArray(s.timed) ? s.timed : []).filter((key) => key.endsWith('@' + today()));
+    const keyOf = (t) => `${t.id}/${t.dueTime}@${today()}`;
+    const fresh = W.dueSoon(App.getTodos(), now).filter((t) => !done.includes(keyOf(t)));
+    if (!fresh.length) return s;
+    const next = { ...s, timed: [...done, ...fresh.map(keyOf)] };
+    writeJson(NOTIFY_KEY, next);
+    for (const t of fresh) showNotification(`${t.dueTime} ${t.title}`, '마감 시간이에요.', 'todo-' + t.id);
+    return next;
+  }
+
   /** 정한 시각이 지났고 오늘 아직 안 알렸으면 알린다(하루 한 번, 여러 탭이 열려 있어도 한 번). */
   function checkNotify() {
-    const s = notifySettings();
+    let s = notifySettings();
     if (!s.enabled || !notifySupported() || Notification.permission !== 'granted') return;
+    if (s.push) return; // 서버가 알린다(두 번 울리지 않게)
     const now = new Date();
+    s = checkTimedNotify(s, now);
     const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
     if (hm < s.time || s.last === today()) return;
     writeJson(NOTIFY_KEY, { ...s, last: today() });
     const body = notifyBody();
     if (body) showNotification('오늘 할 일 알림', body);
+  }
+
+  const PUSH_TEXT = {
+    on: '앱을 닫아 둬도 알려 드려요.',
+    'signed-out': '지금은 앱이 열려 있을 때만 알려요. 오른쪽 위 [로그인]으로 동기화를 켜면 닫아 둬도 알려 드려요.',
+    unsupported: '이 브라우저에서는 앱이 열려 있을 때만 알려요.',
+    'not-ready': '서버 준비 전이라, 지금은 앱이 열려 있을 때만 알려요.',
+    failed: '서버에 등록하지 못해, 지금은 앱이 열려 있을 때만 알려요. 다음에 앱을 열 때 다시 시도해요.',
+  };
+
+  /** 이 기기를 서버 알림에 등록하고 결과를 적어 둔다. push: 등록한 날짜 | null */
+  async function registerPush() {
+    const result = await window.TodoPush.enable(notifySettings().time);
+    const s = notifySettings();
+    if (!s.enabled) {
+      if (result === 'on') await window.TodoPush.disable(); // 등록하는 사이에 껐다
+      return result;
+    }
+    // 일시적인 실패면 예전 등록은 그대로 살아 있다
+    if (result !== 'failed') writeJson(NOTIFY_KEY, { ...s, push: result === 'on' ? today() : null });
+    return result;
+  }
+
+  /** 켜 둔 기기는 하루 한 번 등록을 다시 확인한다(로그인한 뒤 · 브라우저가 구독을 바꾼 경우). */
+  let pushBusy = false;
+  async function ensurePush() {
+    const s = notifySettings();
+    if (pushBusy || !s.enabled || !notifySupported() || Notification.permission !== 'granted') return;
+    const signedIn = window.TodoSync && window.TodoSync.userId && window.TodoSync.userId();
+    if (!signedIn) {
+      if (s.push) writeJson(NOTIFY_KEY, { ...s, push: null });
+      return;
+    }
+    if (s.push === today()) return;
+    pushBusy = true;
+    try {
+      await registerPush();
+    } finally {
+      pushBusy = false;
+    }
   }
 
   els.notifyBtn.addEventListener('click', () => {
@@ -346,9 +365,10 @@
   els.notifyOn.addEventListener('change', async () => {
     const s = notifySettings();
     if (!els.notifyOn.checked) {
-      writeJson(NOTIFY_KEY, { ...s, enabled: false });
+      writeJson(NOTIFY_KEY, { ...s, enabled: false, push: null });
       renderNotifySettings();
       showStatus(els.status, '마감 알림을 껐어요.');
+      await window.TodoPush.disable();
       return;
     }
     if (!notifySupported()) {
@@ -368,15 +388,24 @@
     const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
     writeJson(NOTIFY_KEY, { ...s, enabled: true, last: hm >= s.time ? today() : s.last });
     renderNotifySettings();
-    showStatus(els.status, `매일 ${s.time}에 알려 드릴게요.`);
+    const plan = `매일 ${s.time}, 그리고 시간을 정한 일은 10분 전에 알려 드릴게요.`;
+    showStatus(els.status, plan);
+    const result = await registerPush();
+    if (notifySettings().enabled) showStatus(els.status, `${plan} ${PUSH_TEXT[result]}`);
   });
 
-  els.notifyTime.addEventListener('change', () => {
+  els.notifyTime.addEventListener('change', async () => {
     const value = /^\d{2}:\d{2}$/.test(els.notifyTime.value) ? els.notifyTime.value : '09:00';
     const s = notifySettings();
     writeJson(NOTIFY_KEY, { ...s, time: value });
     renderNotifySettings();
-    if (s.enabled) showStatus(els.status, `알림 시각을 ${value}로 바꿨어요.`);
+    if (!s.enabled) return;
+    showStatus(els.status, `알림 시각을 ${value}로 바꿨어요.`);
+    if (s.push && (await registerPush()) !== 'on') {
+      const now = notifySettings();
+      writeJson(NOTIFY_KEY, { ...now, push: null }); // 다음에 열 때 다시 등록
+      showStatus(els.status, '서버의 알림 시각을 바꾸지 못했어요. 인터넷에 연결된 뒤 앱을 다시 열어 주세요.');
+    }
   });
 
   els.notifyTest.addEventListener('click', async () => {
@@ -387,6 +416,10 @@
     const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
     if (permission !== 'granted') {
       showStatus(els.status, '알림 권한이 없어요. 브라우저의 사이트 설정에서 알림을 허용해 주세요.');
+      return;
+    }
+    if (notifySettings().push && (await window.TodoPush.test())) {
+      showStatus(els.status, '서버로 시험 알림을 보냈어요. 앱을 닫고 잠시 기다려 보세요(1분에 한 번 보낼 수 있어요).');
       return;
     }
     const ok = await showNotification('오늘 할 일 알림(미리 보기)', notifyBody() || '오늘 마감이나 밀린 일이 없어요.');
@@ -471,14 +504,19 @@
   App.onChange(refresh);
   window.addEventListener('hashchange', () => setTimeout(refresh, 0)); // app.js가 화면을 바꾼 뒤에
   window.addEventListener('storage', (event) => {
-    if (event.key === null || event.key === JOURNAL_KEY || event.key === BRIEF_KEY) refresh();
+    if (event.key === null || event.key === BRIEF_KEY) refresh();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
     refresh();
     checkNotify();
+    ensurePush();
   });
-  setInterval(checkNotify, 60 * 1000);
+  setInterval(() => {
+    checkNotify();
+    ensurePush();
+  }, 60 * 1000);
+  setTimeout(ensurePush, 3000); // sync.js가 준비된 뒤
 
   // 알림을 휴대폰에서도 띄우려면 서비스 워커가 필요하다(파일로 열었을 때는 등록하지 않는다).
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
