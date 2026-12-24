@@ -4465,3 +4465,209 @@ body[data-view="report"] .layout > .page {
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+/* ================================================================== 보드(#/board) */
+
+body[data-view="board"] .overview,
+body[data-view="board"] .hint,
+body[data-view="board"] .calendar-panel {
+  display: none;
+}
+
+body[data-view="board"] .layout {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "main";
+  max-width: 1200px;
+}
+
+.board-columns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 14px;
+}
+
+.board-column {
+  min-height: 220px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-muted);
+}
+
+.board-column.over {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.board-head {
+  margin: 0 2px 10px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.board-count {
+  margin-left: 4px;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.board-form input {
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+
+.board-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.board-card {
+  position: relative;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.board-card.overdue {
+  border-left: 3px solid var(--danger);
+}
+
+.board-card.lifted {
+  opacity: 0.35;
+}
+
+.board-ghost {
+  position: fixed;
+  z-index: 80;
+  margin: 0;
+  list-style: none;
+  pointer-events: none;
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.2);
+  transform: rotate(2deg);
+}
+
+.board.dragging,
+.board.dragging .board-card {
+  cursor: grabbing;
+}
+
+.board-title {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: inherit;
+}
+
+.board-card[data-status="done"] .board-title {
+  color: var(--text-subtle);
+  text-decoration: line-through;
+}
+
+.board-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  margin-top: 6px;
+  padding-right: 72px;
+}
+
+.board-sub {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.board-moves {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  gap: 4px;
+}
+
+.board-move {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.board-move:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.board-empty {
+  padding: 18px 8px;
+  color: var(--text-subtle);
+  font-size: 13px;
+  text-align: center;
+}
+
+.board-tag {
+  margin-bottom: 10px;
+}
+
+.board-column .archive-link {
+  display: inline-block;
+  margin: 10px 2px 0;
+}
+
+.board-hint {
+  margin: 12px 2px 0;
+  color: var(--text-subtle);
+  font-size: 12.5px;
+}
+
+/* 휴대폰: 칸을 옆으로 넘겨 본다(다음 칸이 살짝 보이게) */
+@media (max-width: 760px) {
+  .board-columns {
+    grid-template-columns: repeat(3, 80%);
+    overflow-x: auto;
+    scroll-snap-type: x proximity;
+    padding-bottom: 6px;
+  }
+
+  .board-column {
+    scroll-snap-align: center;
+  }
+
+  .board.dragging .board-columns {
+    scroll-snap-type: none;
+  }
+
+  .board-form input {
+    font-size: 16px; /* 휴대폰에서 입력할 때 화면이 확대되지 않게 */
+  }
+}

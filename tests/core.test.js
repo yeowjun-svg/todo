@@ -453,6 +453,16 @@
     assertEqual(r[1].pinned, true, '다음 회차도 고정');
   });
 
+  test('boardColumns: 상태별로 나누고 완료는 최근 것부터', () => {
+    let t = [];
+    for (const id of ['d', 'c', 'b', 'a']) t = Core.addTodo(t, id, { id });
+    t = Core.setStatus(t, 'b', 'doing');
+    t = Core.setStatus(Core.setStatus(t, 'c', 'done', 10), 'd', 'done', 20);
+    const ids = (c) => [c.todo, c.doing, c.done].map((list) => list.map((x) => x.id).join('')).concat(c.doneTotal);
+    assertEqual(ids(Core.boardColumns(t)), ['a', 'b', 'dc', 2]);
+    assertEqual(ids(Core.boardColumns(t, 1)), ['a', 'b', 'd', 2]);
+  });
+
   test('우선순위: 높음·낮음만 저장, 정렬, 빠른 입력, 반복 회차', () => {
     const add = (list, id, priority, dueDate = null) => Core.addTodo(list, id, { id, priority, dueDate });
     let t = add(add(add(add([], 'd', 'low', TODAY), 'c', null), 'b', 'high'), 'a', 'high', TODAY);

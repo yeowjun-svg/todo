@@ -12,8 +12,9 @@
   const FLIP_MS = 300;
   const UNDO_TIMEOUT_MS = 6000;
   const UNDO_SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘Z' : 'Ctrl+Z';
-  const FILTER_LABELS = { all: '전체', active: '진행 중', completed: '완료', overdue: '기한 지남' };
-  const SECTION_TITLES = { notes: '기록', report: '주간 업무 보고' };
+  const FILTER_LABELS = { all: '전체', active: '남은 일', completed: '완료', overdue: '기한 지남' };
+  const BOARD_DONE_LIMIT = 20;
+  const SECTION_TITLES = { board: '보드', notes: '기록', report: '주간 업무 보고' };
 
   const byId = (id) => document.getElementById(id);
   const els = {
@@ -46,6 +47,7 @@
     announcer: byId('announcer'),
     itemTemplate: byId('todo-item-template'),
     appTitle: byId('app-title'),
+    board: byId('board'),
     mainCard: byId('main-card'),
     search: byId('search-input'),
     searchClear: byId('search-clear'),
@@ -120,7 +122,7 @@
   let skipFlip = false; // 끌어서 놓을 때는 자체 애니메이션을 쓰므로 FLIP 생략
   let openSwipeLi = null; // 왼쪽으로 밀어 버튼이 열린 항목
   let suppressClick = false; // 스와이프 직후 따라오는 click 무시
-  let sectionView = sectionOfHash(location.hash); // 'notes'(#/notes…) | 'report'(#/report) | null(할 일)
+  let sectionView = sectionOfHash(location.hash); // 'board'(#/board) | 'notes'(#/notes…) | 'report'(#/report) | null(할 일)
   const changeListeners = new Set(); // 할 일 목록이 바뀌면 알림 받을 곳(업무 도구 화면)
 
   // ---------------------------------------------------------------- 상태 · 저장
@@ -192,7 +194,7 @@
   }
 
   function sectionOfHash(hash) {
-    const match = /^#\/(journal|notes|report)(\/|$)/.exec(String(hash || ''));
+    const match = /^#\/(board|journal|notes|report)(\/|$)/.exec(String(hash || ''));
     if (!match) return null;
     return match[1] === 'journal' ? 'notes' : match[1]; // 예전 일기 주소는 노트로
   }
@@ -263,6 +265,7 @@
       els.archive.hidden = !archiveView;
       els.notesView.hidden = sectionView !== 'notes';
       els.report.hidden = sectionView !== 'report';
+      els.board.hidden = sectionView !== 'board';
       els.appTitle.textContent = SECTION_TITLES[sectionView] || (archiveView ? '완료한 일' : '할 일');
       for (const tab of els.viewTabs) {
         const view = sectionView === 'notes' ? 'records' : sectionView || 'todos';
@@ -274,6 +277,9 @@
       if (archiveView) {
         renderList([]);
         matched = renderArchive();
+      } else if (sectionView === 'board') {
+        renderList([]);
+        matched = renderBoard();
       } else {
         const shown = new Set(
           Core.filterTodos(todos, filter, today)
@@ -297,8 +303,16 @@
     }
   }
 
+  /** 보드: 검색어·태그에 맞는 할 일을 지금 정렬 순서로 넘긴다(board.js가 그린다). 맞는 건수를 돌려준다. */
+  function renderBoard() {
+    if (tagFilter && !todos.some((todo) => Core.hasTag(todo, tagFilter))) tagFilter = null;
+    const shown = orderedTodos().filter((todo) => Core.matchesQuery(todo, terms) && (!tagFilter || Core.hasTag(todo, tagFilter)));
+    window.TodoBoard?.render({ columns: Core.boardColumns(shown, BOARD_DONE_LIMIT), terms, tag: tagFilter, today, now: nowTime() });
+    return shown.length;
+  }
+
   /**
-   * 방금 완료되어 현재 보기(진행 중·기한 지남)에서 빠져야 하는 항목은 바로 지우지 않고
+   * 방금 완료되어 현재 보기(남은 일·기한 지남)에서 빠져야 하는 항목은 바로 지우지 않고
    * 완료 애니메이션 → 서서히 사라지는 효과를 보여 준 뒤 제거한다.
    */
   function collectLeavingItems(shown) {
@@ -703,7 +717,7 @@
     if (hasTodos && terms.length) return `‘${query.trim()}’와(과) 일치하는 할 일이 없어요.`;
     if (hasTodos && tagFilter) return `#${tagFilter} 태그가 붙은 ${filter === 'all' ? '' : FILTER_LABELS[filter] + ' '}할 일이 없어요.`;
     if (!hasTodos) return '아직 할 일이 없어요. 위 입력창에서 첫 할 일을 추가해 보세요.';
-    if (filter === 'active') return '진행 중인 할 일이 없어요. 모두 끝냈네요!';
+    if (filter === 'active') return '남은 일이 없어요. 모두 끝냈네요!';
     if (filter === 'overdue') return '기한이 지난 할 일이 없어요.';
     return '아직 완료한 할 일이 없어요.';
   }
@@ -729,7 +743,7 @@
     els.searchClear.hidden = query === '';
     els.search.closest('.search').classList.toggle('has-query', query !== '');
     // 노트에서도 찾아 할 일 아래에 보여 준다(journal.js)
-    const noteCount = window.TodoNotes && !sectionView ? window.TodoNotes.renderFound(terms) : 0;
+    const noteCount = window.TodoNotes && (!sectionView || sectionView === 'board') ? window.TodoNotes.renderFound(terms) : 0;
     els.searchStatus.textContent = terms.length
       ? `‘${query.trim()}’ 검색 결과: ${archiveView ? '완료한 일' : '할 일'} ${matched}건 · 노트 ${noteCount}건`
       : '';
@@ -900,7 +914,7 @@
     restore.className = 'text-btn';
     restore.dataset.action = 'restore';
     restore.textContent = '되돌리기';
-    restore.setAttribute('aria-label', `‘${todo.title}’ 진행 중으로 되돌리기`);
+    restore.setAttribute('aria-label', `‘${todo.title}’ 할 일로 되돌리기`);
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'icon-btn archive-delete';
@@ -1004,7 +1018,7 @@
     els.memoTitle.textContent = todo.title;
     els.memoCheck.classList.toggle('done', todo.completed);
     const meta = [];
-    meta.push(todo.completed ? '완료' : '진행 중');
+    meta.push({ todo: '할 일', doing: '진행 중', done: '완료' }[Core.getStatus(todo)]);
     if (todo.dueDate) meta.push(`마감 ${dueLong(todo)} · ${dueInfo(todo).label}`);
     if (todo.subtasks.length) meta.push(`단계 ${todo.subtasks.filter((s) => s.completed).length}/${todo.subtasks.length}`);
     els.memoMeta.textContent = meta.join(' · ');
@@ -1861,7 +1875,7 @@
     const slash = event.key === '/' && !inField && !event.ctrlKey && !event.metaKey && !event.altKey;
     const cmdK = (event.ctrlKey || event.metaKey) && (event.key === 'k' || event.key === 'K');
     if (!slash && !cmdK) return;
-    if (sectionView) return; // 노트·주간보고 화면에는 할 일 검색창이 없다
+    if (sectionView && sectionView !== 'board') return; // 노트·주간보고 화면에는 할 일 검색창이 없다
     event.preventDefault();
     els.search.focus();
     els.search.select();
@@ -1878,7 +1892,7 @@
     const todo = findTodo(button.closest('.archive-item').dataset.id);
     if (!todo) return;
     if (button.dataset.action === 'restore') {
-      setTodos(Core.toggleTodo(todos, todo.id), `‘${todo.title}’ 진행 중으로 되돌림`);
+      setTodos(Core.toggleTodo(todos, todo.id), `‘${todo.title}’ 할 일로 되돌림`);
     } else if (button.dataset.action === 'delete') {
       setTodos(Core.removeTodo(todos, todo.id), `‘${todo.title}’ 삭제됨`);
     }
@@ -1924,7 +1938,8 @@
     const id = selectedId;
     selectedId = null;
     render();
-    itemEls.get(id)?.querySelector('.memo-btn')?.focus();
+    if (sectionView === 'board') window.TodoBoard?.focusCard(id);
+    else itemEls.get(id)?.querySelector('.memo-btn')?.focus();
   });
 
   // 메모 창: 바깥(어두운 배경)을 누르거나 Esc를 누르면 닫는다
@@ -1932,8 +1947,12 @@
     if (event.target === els.memoPanel) els.memoClose.click();
   });
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && selectedId && els.memoPanel.contains(document.activeElement)) els.memoClose.click();
-  });
+    if (event.key !== 'Escape' || event.isComposing || !selectedId) return;
+    if (!els.memoPanel.getClientRects().length || document.querySelector('dialog[open]')) return;
+    event.preventDefault();
+    event.stopPropagation(); // 메모 창만 닫고, 뒤쪽의 다른 Esc 동작(입력 지우기 등)은 하지 않는다
+    els.memoClose.click();
+  }, true);
 
   // ---- 달력
   els.calPrev.addEventListener('click', () => {
@@ -2012,6 +2031,15 @@
     /** fn(현재 목록) → 새 목록. 바뀌면 저장·렌더링하고 true. undoMessage를 주면 되돌리기 토스트. */
     update(fn, undoMessage) {
       return setTodos(fn(todos), undoMessage);
+    },
+    refresh: render,
+    /** 보드에서 쓰는 동작: 메모 창 열기 · 태그로 거르기(null이면 해제) · 문장으로 추가 */
+    openMemo: (id) => selectTodo(id),
+    toggleTag: setTagFilter,
+    quickAdd(text) {
+      const { title, ...rest } = Core.parseQuickInput(text, today, nowTime());
+      const tags = tagFilter && !rest.tags.some((t) => t.toLowerCase() === tagFilter.toLowerCase()) ? [...rest.tags, tagFilter] : rest.tags;
+      if (setTodos(Core.addTodo(todos, title, { ...rest, tags }))) announce(`‘${title}’ 추가됨`);
     },
     onChange(listener) {
       changeListeners.add(listener);
