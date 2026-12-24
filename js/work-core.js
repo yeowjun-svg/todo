@@ -114,12 +114,24 @@
     return `단계 ${todo.subtasks.filter((s) => s.completed).length}/${todo.subtasks.length}`;
   }
 
+  /** 메모 → 보고서에 넣을 줄들: 빈 줄은 빼고, 줄 앞의 글머리표(- * •)는 보고서 글머리표와 겹치지 않게 지운다. */
+  function memoLines(notes) {
+    return String(notes || '').split(/\r?\n/).map((line) => line.trim().replace(/^[-*•·▪]\s+/, '')).filter((line) => line && !/^[-*•·▪=_]+$/.test(line));
+  }
+
   /**
    * 한 주의 업무를 모은다.
    * 결과: { title, start, end, rangeLabel, sections: [{ key, heading, items: [{ text, sub: string[] }] }] }
    *  done(완료한 일) · doing(진행 중) · next(다음 주 계획) · issues(이슈·지연)
+   *  sub는 할 일 메모의 줄들(notes: false면 비운다). 같은 할 일이 두 항목에 나오면 메모는 먼저 나온 곳에만 넣는다.
    */
-  function buildWeeklyReport({ todos, weekStart, today }) {
+  function buildWeeklyReport({ todos, weekStart, today, notes = true }) {
+    const shown = new Set();
+    const memoOf = (todo) => {
+      if (!notes || shown.has(todo.id)) return [];
+      shown.add(todo.id);
+      return memoLines(todo.notes);
+    };
     const start = Core.mondayOf(weekStart);
     const end = Core.addDays(start, 6);
     const nextStart = Core.addDays(end, 1);
@@ -129,7 +141,7 @@
     const done = todos
       .filter((t) => t.completed && t.completedAt !== null && between(localDate(t.completedAt), start, end))
       .sort((a, b) => a.completedAt - b.completedAt)
-      .map((t) => ({ text: `${tagPrefix(t)}${t.title} (${shortDate(localDate(t.completedAt))} 완료)`, sub: [] }));
+      .map((t) => ({ text: `${tagPrefix(t)}${t.title} (${shortDate(localDate(t.completedAt))} 완료)`, sub: memoOf(t) }));
 
     // 2. 진행 중: 진행 중 표시했거나 이번 주 마감인 남은 일(기한 지난 일은 이슈로)
     const doing = todos
@@ -140,20 +152,20 @@
         if (t.dueDate) bits.push(`마감 ${dueText(t)}`);
         if (t.subtasks.length) bits.push(stepsDone(t));
         if (t.doing) bits.push('진행 중');
-        return { text: `${tagPrefix(t)}${t.title}${bits.length ? ` (${bits.join(' · ')})` : ''}`, sub: [] };
+        return { text: `${tagPrefix(t)}${t.title}${bits.length ? ` (${bits.join(' · ')})` : ''}`, sub: memoOf(t) };
       });
 
     // 3. 다음 주 계획
     const plans = todos
       .filter((t) => !t.completed && between(t.dueDate, nextStart, nextEnd))
       .sort(Core.compareDue)
-      .map((t) => ({ text: `${dueText(t)} ${tagPrefix(t)}${t.title}`, sub: [] }));
+      .map((t) => ({ text: `${dueText(t)} ${tagPrefix(t)}${t.title}`, sub: memoOf(t) }));
 
     // 4. 이슈 · 지연
     const issues = todos
       .filter((t) => !t.completed && t.dueDate && t.dueDate < today)
       .sort(Core.compareDue)
-      .map((t) => ({ text: `기한 지남: ${tagPrefix(t)}${t.title} (${Core.daysBetween(t.dueDate, today)}일 지남)`, sub: [] }));
+      .map((t) => ({ text: `기한 지남: ${tagPrefix(t)}${t.title} (${Core.daysBetween(t.dueDate, today)}일 지남)`, sub: memoOf(t) }));
 
     const [sy, sm, sd] = start.split('-').map(Number);
     const [ey, em, ed] = end.split('-').map(Number);

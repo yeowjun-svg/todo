@@ -7,14 +7,14 @@
   <meta name="description" content="간단하고 빠른 할 일 관리 앱">
   <title>할 일</title>
   <!-- 앱 버전: scripts/bump-version.sh로만 바꾼다(아래 ?v= 값·화면 표시와 함께 바뀜) -->
-  <meta name="app-version" content="2026.12.24.0951">
+  <meta name="app-version" content="2026.12.24.1451">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230062ff'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <!-- 글꼴: Inter(본문)·Mona Sans(제목) + 한글용 Pretendard. 오프라인이면 시스템 글꼴로 대체된다. -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Mona+Sans:wght@500;600;700&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-  <link rel="stylesheet" href="css/style.css?v=2026.12.24.0951">
+  <link rel="stylesheet" href="css/style.css?v=2026.12.24.1451">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -182,6 +182,10 @@
           <button type="button" data-sort="priority" aria-pressed="false">우선순위</button>
           <button type="button" data-sort="manual" aria-pressed="false">직접 정렬</button>
         </div>
+      </div>
+
+      <div class="memo-bar" id="memo-bar" hidden>
+        <button class="text-btn" id="memo-toggle" type="button" aria-pressed="false"></button>
       </div>
 
       <div class="tag-bar" id="tag-bar" role="group" aria-label="태그(프로젝트)로 거르기" hidden></div>
@@ -460,17 +464,18 @@
         <div class="report-actions">
           <button class="btn-secondary" id="report-copy" type="button">글로 복사</button>
           <button class="btn-primary" id="report-word" type="button">Word로 저장</button>
+          <label class="report-option"><input type="checkbox" id="report-memos" checked> 메모 넣기</label>
           <span class="mt-copy-status" id="report-status" role="status" aria-live="polite"></span>
         </div>
         <div class="report-body" id="report-body"></div>
         <p class="mt-help">할 일에서 자동으로 모았어요. 복사해서 메일·메신저에 붙여넣고 필요한 부분만 고쳐 쓰세요.
-          완료한 일은 완료한 날짜 기준이에요.</p>
+          완료한 일은 완료한 날짜 기준이에요. 메모에 남에게 보이면 안 되는 내용이 있으면 [메모 넣기]를 끄세요.</p>
       </div>
     </section>
 
     <p class="hint hint-pointer">더블클릭으로 수정 · 좌우로 끌어서 완료/미루기·삭제 · 위아래로 끌어서 순서 변경 (<kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd>)</p>
     <p class="hint hint-touch">오른쪽으로 밀면 완료 · 왼쪽으로 밀면 미루기·삭제 · 길게 눌러 끌면 순서 변경</p>
-    <p class="app-version">버전 <span id="app-version">2026.12.24.0951</span></p>
+    <p class="app-version">버전 <span id="app-version">2026.12.24.1451</span></p>
   </div>
 
   <!-- 오른쪽: 월 달력(마감일 기준) -->
@@ -714,6 +719,9 @@
         </div>
       </div>
 
+      <!-- 메모 모두 펼치기를 켰을 때(또는 검색어가 메모에 있을 때) 보이는 메모 -->
+      <div class="todo-notes" title="눌러서 메모 고치기" hidden></div>
+
       <!-- 하위 작업(단계) -->
       <div class="subtasks" hidden>
         <ol class="subtask-list"></ol>
@@ -737,22 +745,22 @@
     </li>
   </template>
 
-  <script src="js/version.js?v=2026.12.24.0951"></script>
-  <script src="js/todo-core.js?v=2026.12.24.0951"></script>
-  <script src="js/docx-template.js?v=2026.12.24.0951"></script>
-  <script src="js/docx-export.js?v=2026.12.24.0951"></script>
-  <script src="js/journal-core.js?v=2026.12.24.0951"></script>
-  <script src="js/notes-core.js?v=2026.12.24.0951"></script>
-  <script src="js/upnote-core.js?v=2026.12.24.0951"></script>
-  <script src="js/work-core.js?v=2026.12.24.0951"></script>
-  <script src="js/app.js?v=2026.12.24.0951"></script>
-  <script src="js/board.js?v=2026.12.24.0951"></script>
-  <script src="js/journal.js?v=2026.12.24.0951"></script>
-  <script src="js/push.js?v=2026.12.24.0951"></script>
-  <script src="js/work.js?v=2026.12.24.0951"></script>
-  <script src="js/sync-config.js?v=2026.12.24.0951"></script>
-  <script src="js/sync-core.js?v=2026.12.24.0951"></script>
-  <script src="js/backup-core.js?v=2026.12.24.0951"></script>
-  <script src="js/sync.js?v=2026.12.24.0951"></script>
+  <script src="js/version.js?v=2026.12.24.1451"></script>
+  <script src="js/todo-core.js?v=2026.12.24.1451"></script>
+  <script src="js/docx-template.js?v=2026.12.24.1451"></script>
+  <script src="js/docx-export.js?v=2026.12.24.1451"></script>
+  <script src="js/journal-core.js?v=2026.12.24.1451"></script>
+  <script src="js/notes-core.js?v=2026.12.24.1451"></script>
+  <script src="js/upnote-core.js?v=2026.12.24.1451"></script>
+  <script src="js/work-core.js?v=2026.12.24.1451"></script>
+  <script src="js/app.js?v=2026.12.24.1451"></script>
+  <script src="js/board.js?v=2026.12.24.1451"></script>
+  <script src="js/journal.js?v=2026.12.24.1451"></script>
+  <script src="js/push.js?v=2026.12.24.1451"></script>
+  <script src="js/work.js?v=2026.12.24.1451"></script>
+  <script src="js/sync-config.js?v=2026.12.24.1451"></script>
+  <script src="js/sync-core.js?v=2026.12.24.1451"></script>
+  <script src="js/backup-core.js?v=2026.12.24.1451"></script>
+  <script src="js/sync.js?v=2026.12.24.1451"></script>
 </body>
 </html>
