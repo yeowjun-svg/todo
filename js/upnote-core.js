@@ -170,7 +170,25 @@
     let tags = [];
     if (lines.length && TAG_LINE.test(lines[lines.length - 1].trim())) tags = Core.normalizeTags(lines.pop());
     const blocks = [];
-    for (const line of lines) {
+    const isRow = (l) => /^\s*\|.*\|\s*$/.test(l || '');
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      const close = /^\s*```/.test(line) ? lines.findIndex((l, j) => j > i && l.trim() === '```') : -1;
+      if (close !== -1) {
+        blocks.push(J.createBlock('code', lines.slice(i + 1, close).join('\n')));
+        i = close;
+        continue;
+      }
+      if (isRow(line) && isRow(lines[i + 1])) {
+        const rows = [];
+        for (; isRow(lines[i]); i += 1) {
+          const cells = lines[i].trim().slice(1, -1).split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
+          if (!cells.every((c) => /^:?-{2,}:?$/.test(c))) rows.push(cells);
+        }
+        i -= 1;
+        blocks.push(J.createBlock('table', J.tableText(rows)));
+        continue;
+      }
       const b = lineToBlock(line);
       if (b) blocks.push(J.createBlock(b.type, b.text, { checked: b.checked }));
     }
@@ -193,7 +211,18 @@
     if (!html || typeof global.DOMParser !== 'function') return null;
     const doc = new global.DOMParser().parseFromString(String(html), 'text/html');
     const out = [];
-    const inline = (node) => (node.textContent || '').replace(/\u00a0/g, ' ').replace(/[ \t]+/g, ' ').trim();
+    const MARK = { b: '**', strong: '**', i: '*', em: '*', s: '~~', del: '~~', strike: '~~', mark: '==', code: '`' };
+    /** 글 안의 굵게 · 기울임 · 취소선 · 형광펜 · 코드를 표시 글자로 살린다 */
+    const marked = (node, breaks) => Array.from(node.childNodes).map((c) => {
+      if (c.nodeType === 3) return c.data;
+      if (c.nodeType !== 1) return '';
+      const name = c.tagName.toLowerCase();
+      if (name === 'br') return breaks ? '\n' : ' ';
+      const text = marked(c, breaks);
+      const body = text.trim();
+      return MARK[name] && body && !body.includes('\n') ? text.replace(body, () => MARK[name] + body + MARK[name]) : text;
+    }).join('');
+    const inline = (node) => marked(node, false).replace(/\u00a0/g, ' ').replace(/[ \t]+/g, ' ').trim();
     const isChecked = (li) => {
       const box = li.querySelector('input[type="checkbox"]');
       if (box) return box.checked || box.hasAttribute('checked');
@@ -215,6 +244,13 @@
         if (el.nodeType !== 1) continue;
         const tag = el.tagName.toLowerCase();
         if (/^h[1-6]$/.test(tag)) out.push('#'.repeat(Number(tag[1])) + ' ' + inline(el));
+        else if (tag === 'pre') out.push('```', el.textContent.replace(/\n$/, ''), '```');
+        else if (tag === 'table') {
+          const rows = Array.from(el.querySelectorAll('tr')).map((tr) => Array.from(tr.children).map((c) => inline(c).replace(/\s+/g, ' ').replace(/\|/g, '\\|')));
+          if (rows.length === 1) rows.push(rows[0].map(() => '')); // 한 줄짜리도 표로 읽히게
+          rows.forEach((r) => out.push('| ' + r.join(' | ') + ' |'));
+          out.push('');
+        }
         else if (tag === 'hr') out.push('---');
         else if (tag === 'br') out.push('');
         else if (tag === 'blockquote') inline(el).split(/\n+/).forEach((l) => l && out.push('> ' + l));
@@ -231,11 +267,11 @@
             else out.push((tag === 'ol' ? n + '. ' : '- ') + text);
             nested.forEach((x) => walk({ childNodes: [x] })); // 하위 목록은 펼쳐서 이어 붙인다
           }
-        } else if (['p', 'div', 'section', 'article', 'pre', 'li'].includes(tag)) {
-          const hasBlock = el.querySelector('p, div, ul, ol, h1, h2, h3, h4, h5, h6, blockquote, hr, pre');
+        } else if (['p', 'div', 'section', 'article', 'li'].includes(tag)) {
+          const hasBlock = el.querySelector('p, div, ul, ol, h1, h2, h3, h4, h5, h6, blockquote, hr, pre, table');
           if (hasBlock) walk(el);
           else {
-            const t = (el.innerText !== undefined ? el.innerText : el.textContent || '').replace(/\u00a0/g, ' ');
+            const t = marked(el, true).replace(/\u00a0/g, ' ');
             t.split('\n').forEach((l) => out.push(l.trim()));
           }
         } else walk(el);

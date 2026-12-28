@@ -10,11 +10,16 @@
  *   checked: boolean,       // todo 블록의 체크 상태
  *   dueDate: string|null,   // 예전 일기의 계획 날짜(노트에서는 쓰지 않음 — 마감은 할 일 쪽에만 둔다)
  *   toggle?: true,          // 토글(접었다 펴는 블록). type은 'bullet'
+ *   code?: true,           // 코드 블록. type은 'text'(서식 표시를 읽지 않고 그대로 보여 준다)
+ *   table?: true,          // 표. type은 'text', 줄 = \n · 칸 = \t
  *   inside?: true,          // 바로 위 토글의 안쪽 내용(토글은 한 단계만, 토글 안에 토글은 없다)
  *   todoId: string|null     // 이 블록에서 보낸 할 일 id. 체크는 그 할 일의 완료와 같이 움직인다
  * }
  *
- * 토글을 새 type으로 두지 않는 이유: 모르는 type은 예전 버전 앱이 블록째 지운다. 글머리 기호에 표시만 더하면
+ * 글 안의 서식은 표시 글자로 적어 둔다: **굵게** · *기울임* · ~~취소선~~ · ==형광펜== · `코드` · [[노트 제목]] · 웹 주소.
+ * 화면에서는 표시 글자를 숨기고 모양만 보여 준다(parseInline).
+ *
+ * 토글·코드·표를 새 type으로 두지 않는 이유: 모르는 type은 예전 버전 앱이 블록째 지운다. 글머리 기호나 텍스트에 표시만 더하면
  * 예전 버전에서도 글이 남는다. 접힌 상태는 노트가 아니라 기기마다 따로 둔다(journal.js).
  *
  * 변경 함수는 입력을 수정하지 않고, 바뀐 것이 없으면 입력을 그대로 돌려준다.
@@ -43,6 +48,8 @@
     { type: 'todo', label: '할 일', hint: '[]', icon: '☐', keywords: '할일 계획 체크 체크박스 투두 todo check plan' },
     { type: 'quote', label: '인용', hint: '>', icon: '❝', keywords: '인용 인용문 quote' },
     { type: 'callout', label: '콜아웃', hint: '', icon: '💡', keywords: '콜아웃 강조 메모 박스 callout' },
+    { type: 'table', label: '표', hint: '', icon: '▦', keywords: '표 테이블 칸 엑셀 table grid' },
+    { type: 'code', label: '코드', hint: '```', icon: '</>', keywords: '코드 고정폭 원문 code' },
     { type: 'divider', label: '구분선', hint: '---', icon: '—', keywords: '구분선 선 가로선 divider line hr' },
   ]);
 
@@ -63,8 +70,9 @@
 
   // ---------------------------------------------------------------- 블록
 
-  function isEditable(type) {
-    return type !== 'divider';
+  /** 한 칸짜리 글로 편집하는 블록인지(구분선과 표는 아니다). 블록이나 type을 받는다. */
+  function isEditable(block) {
+    return typeof block === 'string' ? block !== 'divider' : block.type !== 'divider' && !block.table;
   }
 
   function isHeading(type) {
@@ -78,13 +86,44 @@
     return chars.length > MAX_BLOCK_TEXT ? chars.slice(0, MAX_BLOCK_TEXT).join('') : text;
   }
 
-  /** 블록 종류 이름: 토글이면 'toggle', 아니면 type 그대로 */
+  /** 블록 종류 이름: 토글 · 코드 · 표면 그 이름, 아니면 type 그대로 */
   function kindOf(block) {
-    return block.toggle ? 'toggle' : block.type;
+    return block.toggle ? 'toggle' : block.code ? 'code' : block.table ? 'table' : block.type;
+  }
+
+  // ---- 표: 줄은 \n, 칸은 \t로 나눈 글
+
+  /** 표 글 → 모든 줄의 칸 수가 같은 2차원 배열 */
+  function tableRows(text) {
+    const rows = String(text || '').split('\n').map((line) => line.split('\t'));
+    const width = Math.max(...rows.map((r) => r.length));
+    return rows.map((r) => [...r, ...Array(width - r.length).fill('')]);
+  }
+
+  function tableText(rows) {
+    return rows.map((r) => r.map((cell) => String(cell).replace(/[\t\n\r]+/g, ' ')).join('\t')).join('\n');
+  }
+
+  /**
+   * 엑셀에서 복사한 글처럼 줄마다 칸 수가 같은 표면 표 글들로(한 블록에 다 못 담으면 나눈다). 표가 아니면 null.
+   */
+  function pastedTables(text) {
+    const lines = String(text || '').replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n');
+    const width = lines[0].split('\t').length;
+    if (lines.length < 2 || width < 2 || lines.some((l) => l.split('\t').length !== width)) return null;
+    const out = [''];
+    for (const line of lines) {
+      const last = out[out.length - 1];
+      if (last && last.length + line.length + 1 > MAX_BLOCK_TEXT) out.push(line);
+      else out[out.length - 1] = last ? last + '\n' + line : line;
+    }
+    return out;
   }
 
   function createBlock(type = 'text', text = '', extra = {}) {
     const toggle = type === 'toggle' || (type === 'bullet' && extra.toggle === true);
+    const code = type === 'code' || (type === 'text' && extra.code === true);
+    const table = !code && (type === 'table' || (type === 'text' && extra.table === true));
     const kind = toggle ? 'bullet' : TYPES.includes(type) ? type : 'text';
     return {
       id: extra.id ?? Core.createId(),
@@ -93,6 +132,8 @@
       checked: kind === 'todo' && extra.checked === true,
       dueDate: kind === 'todo' ? Core.normalizeDueDate(extra.dueDate) : null,
       todoId: kind === 'todo' && typeof extra.todoId === 'string' && extra.todoId ? extra.todoId : null,
+      ...(code ? { code: true } : {}),
+      ...(table ? { table: true } : {}),
       ...(toggle ? { toggle: true } : extra.inside === true ? { inside: true } : {}),
     };
   }
@@ -101,13 +142,17 @@
    * 블록 종류를 바꾼다. 할 일 블록에서 다른 종류로 바뀌면 체크와 할 일 연결이 사라진다(할 일은 남는다).
    */
   function convertBlock(block, type) {
-    if (!(TYPES.includes(type) || type === 'toggle') || kindOf(block) === type) return block;
-    return createBlock(type, block.text, { id: block.id, inside: block.inside });
+    if (!(TYPES.includes(type) || ['toggle', 'code', 'table'].includes(type)) || kindOf(block) === type) return block;
+    let { text } = block;
+    if (block.table) text = tableRows(text).map((r) => r.join(' | ').trim()).join('\n');
+    if (type === 'table') text = text.trim() ? tableText(tableRows(text).map((r) => (r.length < 2 ? [...r, ''] : r))) : '\t\t\n\t\t\n\t\t';
+    return createBlock(type, text, { id: block.id, inside: block.inside });
   }
 
   /** 줄 머리 단축 표기 확인: '## 제목' → { type: 'h2', text: '제목' }. 해당 없으면 null. */
   function detectShortcut(text) {
     if (typeof text !== 'string') return null;
+    if (text === '```') return { type: 'code', text: '' };
     if (text === '---' || text === '***') return { type: 'divider', text: '' };
     for (const [prefix, type] of SHORTCUTS) {
       if (text.startsWith(prefix)) return { type, text: text.slice(prefix.length) };
@@ -151,6 +196,144 @@
       }
     });
     return labels;
+  }
+
+  // ---------------------------------------------------------------- 글 안의 서식
+
+  const LINK = '\\[\\[((?:(?!\\]\\](?!\\]))[^\\n])+)\\]\\](?!\\])';
+  /** 순서대로: 코드 · 노트 링크 · 굵게 · 취소선 · 형광펜 · 기울임 · 웹 주소 */
+  const INLINE = [
+    '`([^`\\n]+)`',
+    LINK,
+    '\\*\\*(?=\\S)([^\\n]*?\\S)\\*\\*(?!\\*)',
+    '~~(?=[^\\s~])([^\\n]*?[^\\s~])~~',
+    '==(?=[^\\s=])([^\\n]*?[^\\s=])==',
+    '(?<![A-Za-z0-9*])\\*(?=[^\\s*])([^*\\n]*?[^\\s*])\\*(?!\\*)',
+    '(https?:\\/\\/[^\\s<>"\'`\\]]+[^\\s<>"\'`\\].,;:!?)])',
+  ].join('|');
+  const MARKS = Object.freeze({ bold: '**', italic: '*', strike: '~~', mark: '==', code: '`' });
+
+  /**
+   * 글 → 서식 조각들. [{ type: 'text', text } | { type: 'url'|'link'|'code'|'bold'|'italic'|'strike'|'mark', open, close, text, children }]
+   * 조각의 open + (안쪽) + close를 모두 이으면 원래 글과 똑같다(커서 위치가 어긋나지 않게).
+   */
+  function parseInline(text) {
+    const re = new RegExp(INLINE, 'g');
+    const out = [];
+    let at = 0;
+    const plainPart = (part) => part && out.push({ type: 'text', text: part });
+    for (let m = re.exec(text); m; m = re.exec(text)) {
+      plainPart(text.slice(at, m.index));
+      const i = m.slice(1).findIndex((g) => g !== undefined);
+      const type = ['code', 'link', 'bold', 'strike', 'mark', 'italic', 'url'][i];
+      const inner = m[i + 1];
+      if (type === 'link') {
+        const title = m[0].slice(2, -2);
+        out.push({ type, open: '[[', close: ']]', text: title, children: [{ type: 'text', text: title }] });
+      } else if (type === 'url') out.push({ type, open: '', close: '', text: inner, children: [{ type: 'text', text: inner }] });
+      else out.push({ type, open: MARKS[type], close: MARKS[type], text: inner, children: type === 'code' ? [{ type: 'text', text: inner }] : parseInline(inner) });
+      at = m.index + m[0].length;
+    }
+    plainPart(text.slice(at));
+    return out;
+  }
+
+  /** 서식 표시 글자를 뺀 글 */
+  function plain(text) {
+    const flat = (nodes) => nodes.map((n) => (n.children ? flat(n.children) : n.text)).join('');
+    return flat(parseInline(String(text || '')));
+  }
+
+  /** 블록을 읽기 좋은 글로: 서식 표시는 빼고, 표의 칸은 ' | '로 */
+  function displayText(block) {
+    if (block.code) return block.text;
+    return plain(block.table ? block.text.replace(/\t/g, ' | ') : block.text);
+  }
+
+  /** 블록들에 들어 있는 노트 링크의 제목들 */
+  function linkTitles(blocks) {
+    const out = [];
+    const walk = (nodes) => nodes.forEach((n) => (n.type === 'link' ? out.push(n.text) : n.children && walk(n.children)));
+    for (const block of blocks) if (!block.code && block.text.includes('[[')) walk(parseInline(block.text));
+    return out;
+  }
+
+  /** 노트 링크의 제목을 바꾼다: rename(제목) → 새 제목 또는 null(그대로) */
+  function replaceLinks(text, rename) {
+    return text.replace(new RegExp(LINK, 'g'), (whole) => {
+      const next = rename(whole.slice(2, -2));
+      return next ? `[[${next}]]` : whole;
+    });
+  }
+
+  /**
+   * 고른 글(start~end)에 서식을 넣거나, 이미 있으면 뺀다. 여러 줄이면 줄마다 넣는다.
+   * @returns {{text, start, end}} 새 글과 새 선택 자리. 고른 글이 없으면 null
+   */
+  function toggleMark(text, start, end, kind) {
+    const [open, close] = kind === 'link' ? ['[[', ']]'] : [MARKS[kind], MARKS[kind]];
+    let s = start;
+    let e = end;
+    while (s < e && /\s/.test(text[s])) s += 1;
+    while (e > s && /\s/.test(text[e - 1])) e -= 1;
+    if (s === e) return null;
+    const has = (from, to) => {
+      if (kind !== 'italic' && kind !== 'bold') return text.slice(from - open.length, from) === open && text.slice(to, to + close.length) === close;
+      let left = 0;
+      let right = 0;
+      while (text[from - 1 - left] === '*') left += 1;
+      while (text[to + right] === '*') right += 1;
+      const n = Math.min(left, right); // * = 기울임, ** = 굵게, *** = 둘 다
+      return kind === 'bold' ? n >= 2 : n === 1 || n === 3;
+    };
+    const cut = (from, to) => ({
+      text: text.slice(0, from - open.length) + text.slice(from, to) + text.slice(to + close.length),
+      start: from - open.length,
+      end: to - open.length,
+    });
+    if (has(s, e)) return cut(s, e);
+    // 표시 글자까지 함께 골랐을 때
+    if (e - s > open.length + close.length && text.startsWith(open, s) && text.slice(s, e).endsWith(close) && has(s + open.length, e - close.length)) {
+      return cut(s + open.length, e - close.length);
+    }
+    const picked = text.slice(s, e);
+    const marked = picked.split('\n').map((line) => {
+      const body = line.trim();
+      return body ? line.replace(body, () => open + body + close) : line;
+    }).join('\n');
+    const single = !picked.includes('\n');
+    return {
+      text: text.slice(0, s) + marked + text.slice(e),
+      start: single ? s + open.length : s,
+      end: single ? e + open.length : s + marked.length,
+    };
+  }
+
+  /** 여러 줄의 글 → 블록들('- ', '# ' 같은 표기와 ``` 코드 묶음을 읽는다) */
+  function linesToBlocks(lines, extra = {}) {
+    const out = [];
+    for (let i = 0; i < lines.length; i += 1) {
+      const close = /^```/.test(lines[i]) ? lines.findIndex((l, j) => j > i && l.trim() === '```') : -1;
+      if (close !== -1) {
+        out.push(createBlock('code', lines.slice(i + 1, close).join('\n'), extra));
+        i = close;
+        continue;
+      }
+      const shortcut = lines[i].trim() === '```' ? null : detectShortcut(lines[i]);
+      out.push(createBlock(shortcut ? shortcut.type : 'text', shortcut ? shortcut.text : lines[i], extra));
+    }
+    return out;
+  }
+
+  /** 목차: 제목 블록들 [{ id, level, text }] */
+  function outline(blocks) {
+    return blocks.filter((b) => isHeading(b.type) && b.text.trim()).map((b) => ({ id: b.id, level: HEADING_LEVEL[b.type], text: plain(b.text).trim() }));
+  }
+
+  /** 글자 수(공백 제외)와 단어 수 */
+  function stats(blocks) {
+    const text = blocks.map(displayText).join('\n').replace(/ \| /g, ' ');
+    return { chars: Array.from(text.replace(/\s/g, '')).length, words: (text.match(/\S+/g) || []).length };
   }
 
   // ---- 토글: 토글 블록 바로 뒤에 이어지는 inside 블록들이 안쪽 내용이다
@@ -306,7 +489,7 @@
 
   /** 한 줄 이름: 줄바꿈은 공백으로 합치고 TodoCore 규칙으로 다듬는다. */
   function planTitle(text) {
-    return Core.normalizeTitle(String(text || '').replace(/\s*\n\s*/g, ' '));
+    return Core.normalizeTitle(plain(text).replace(/\s*\n\s*/g, ' '));
   }
 
   function blocksToMarkdown(blocks) {
@@ -334,7 +517,12 @@
         case 'quote': lines.push(quoted('> ')); break;
         case 'callout': lines.push(quoted('> 💡 ')); break;
         case 'divider': lines.push('---'); break;
-        default: lines.push(text);
+        default:
+          if (block.code) lines.push('```\n' + text + '\n```');
+          else if (block.table) {
+            const [head, ...body] = tableRows(text).map((r) => '| ' + r.map((c) => c.replace(/\|/g, '\\|')).join(' | ') + ' |');
+            lines.push([head, '|' + ' --- |'.repeat(tableRows(text)[0].length), ...body].join('\n'));
+          } else lines.push(text);
       }
     });
     // 목록끼리는 붙이고, 나머지는 빈 줄로 나눈다.
@@ -360,7 +548,7 @@
     const numbers = numberLabels(list);
     let out = '';
     list.forEach((block, i) => {
-      const text = block.text;
+      const text = block.code || block.table ? block.text : plain(block.text); // 표는 탭으로 남겨 엑셀에 붙일 수 있게
       const indent = (prefix) => {
         const [first, ...rest] = text.split('\n');
         const pad = ' '.repeat(Array.from(prefix).length);
@@ -412,6 +600,18 @@
     sanitizeStore,
     loadStore,
     planTitle,
+    tableRows,
+    tableText,
+    pastedTables,
+    parseInline,
+    plain,
+    displayText,
+    linkTitles,
+    replaceLinks,
+    toggleMark,
+    linesToBlocks,
+    outline,
+    stats,
     blocksToMarkdown,
     blocksToText,
   });

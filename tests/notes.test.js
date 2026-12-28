@@ -438,6 +438,102 @@
     assertEqual(UP.htmlToText(''), null);
   });
 
+  // ---------------------------------------------------------------- 업노트식 기능
+
+  test('글 서식: 조각을 이으면 원래 글과 같고, 표시를 빼면 읽기 좋은 글', () => {
+    const join = (nodes) => nodes.map((n) => (n.children ? n.open + join(n.children) + n.close : n.text)).join('');
+    const cases = [
+      ['**납기** 지연', '납기 지연'], ['*강조*는 ~~취소~~ ==중요==', '강조는 취소 중요'], ['`a*b*c` 그대로', 'a*b*c 그대로'],
+      ['***둘 다***', '둘 다'], ['**굵고 *기운* 글**', '굵고 기운 글'], ['[[[A사] 회의]] 참고', '[A사] 회의 참고'], ['[[회의[A]]]', '회의[A]'],
+      ['3*4*5 = 60, 네~~ 알겠~~ a == b == c', null], ['** 띄움 **', null], ['https://a.com/x?y=1. 끝', null], ['****', null], ['', null],
+    ];
+    for (const [text, expected] of cases) {
+      assertEqual(join(J.parseInline(text)), text, '왕복');
+      assertEqual(J.plain(text), expected === null ? text : expected);
+    }
+    assertEqual(J.parseInline('보기 https://a.com/x.').map((n) => n.text), ['보기 ', 'https://a.com/x', '.']);
+  });
+
+  test('글 서식: 넣고 빼기', () => {
+    const on = J.toggleMark('납기 지연 건', 0, 3, 'bold');
+    assertEqual(on, { text: '**납기** 지연 건', start: 2, end: 4 });
+    assertEqual(J.toggleMark(on.text, on.start, on.end, 'bold'), { text: '납기 지연 건', start: 0, end: 2 });
+    assertEqual(J.toggleMark(on.text, 0, 6, 'bold').text, '납기 지연 건', '표시까지 고름');
+    const both = J.toggleMark(on.text, 2, 4, 'italic');
+    assertEqual(both.text, '***납기*** 지연 건');
+    assertEqual(J.toggleMark(both.text, both.start, both.end, 'bold').text, '*납기* 지연 건');
+    assertEqual(J.toggleMark('가\n나', 0, 3, 'mark').text, '==가==\n==나==', '줄마다');
+    assertEqual(J.toggleMark('가 나', 1, 2, 'bold'), null, '빈칸만');
+  });
+
+  test('표 · 코드: 저장해도 남고, 글 · 마크다운으로 바뀐다', () => {
+    const table = J.createBlock('table', '품명\t수량\n펌프\t3|4');
+    const code = J.createBlock('code', 'a **b**\n  c');
+    const [t2, c2] = J.sanitizeBlocks(JSON.parse(JSON.stringify([table, code])));
+    assertEqual([t2.type, t2.table, c2.type, c2.code], ['text', true, 'text', true], '예전 버전에서도 글이 남는 종류');
+    assertEqual(J.blocksToText([table, code]), '품명\t수량\n펌프\t3|4\n\na **b**\n  c');
+    const md = J.blocksToMarkdown([table, code]);
+    assertEqual(md, '| 품명 | 수량 |\n| --- | --- |\n| 펌프 | 3\\|4 |\n\n```\na **b**\n  c\n```');
+    assertEqual(UP.textToBlocks(md).blocks.map((b) => [J.kindOf(b), b.text]), [['table', table.text], ['code', code.text]], '왕복');
+    assertEqual(J.convertBlock(table, 'text').text, '품명 | 수량\n펌프 | 3|4');
+    assertEqual(J.tableRows(J.convertBlock(J.createBlock('text'), 'table').text).map((r) => r.length), [3, 3, 3]);
+    assertEqual(J.pastedTables('a\tb\r\nc\td\r\n'), ['a\tb\nc\td'], '엑셀');
+    assertEqual([J.pastedTables('a\tb'), J.pastedTables('a\nb'), J.pastedTables('a\tb\nc')], [null, null, null]);
+    const big = Array.from({ length: 900 }, (_, i) => `품목${i}\t${i}`).join('\n');
+    const parts = J.pastedTables(big);
+    assert(parts.length > 1 && parts.join('\n') === big && parts.every((p) => p.length <= J.MAX_BLOCK_TEXT), '큰 표는 나눈다');
+    assertEqual(J.linesToBlocks(['# 제목', '```', 'x', '- y', '```', '- z']).map(J.kindOf), ['h1', 'code', 'bullet']);
+  });
+
+  test('가져오기: 표 · 굵게 · 형광펜 · 코드를 살린다', () => {
+    const text = UP.htmlToText('<p>납기 <b>지연 </b>건<br>다음 <mark>확인</mark></p><table><tr><th>품명</th><th>수량</th></tr><tr><td>펌프</td><td>3</td></tr></table><pre>a\n  b</pre>');
+    assertEqual(UP.textToBlocks(text).blocks.map((b) => [J.kindOf(b), b.text]),
+      [['text', '납기 **지연** 건'], ['text', '다음 ==확인=='], ['table', '품명\t수량\n펌프\t3'], ['code', 'a\n  b']]);
+  });
+
+  function made(store, title, text, now) {
+    return N.createNote(store, { id: title, title, blocks: [{ type: 'text', text }], now }).store;
+  }
+
+  test('노트 링크: 찾기 · 역링크 · 제목을 바꾸면 링크도', () => {
+    let store = made(made(made(N.emptyStore(), '업체 회의', '', 1), '메모', '[[업체 회의]] 참고', 2), '코드', '', 3);
+    store.notes['코드'].blocks = [J.createBlock('code', '[[업체 회의]]')];
+    assertEqual(N.backlinks(store, '업체 회의').map((n) => n.id), ['메모']);
+    assertEqual(N.suggestLinks(store, '회의', '메모').map((n) => n.id), ['업체 회의']);
+    store = N.updateNote(store, '업체 회의', { title: 'A사 회의' }, 9);
+    const { store: next, changed } = N.renameLinks(store, '업체 회의', '업체 회의');
+    assertEqual([changed, next.notes['메모'].blocks[0].text, next.notes['메모'].updatedAt], [1, '[[A사 회의]] 참고', 2]);
+    assertEqual(next.notes['코드'].blocks[0].text, '[[업체 회의]]', '코드는 그대로');
+    assertEqual(N.renameLinks(made(store, '업체 회의2', '', 4), '업체 회의', '업체 회의2').changed, 0, '같은 제목의 다른 노트가 있으면 두기');
+  });
+
+  test('휴지통: 목록·검색·태그에서 빠지고, 되살리기 · 비우기', () => {
+    let store = made(made(N.emptyStore(), '가', '펌프', 1), '나', '펌프', 2);
+    store = N.updateNote(store, '가', { tags: ['T'] }, 3);
+    const before = store.notes['가'];
+    store = N.trashNote(store, '가', 50);
+    assertEqual([N.listNotes(store).length, N.searchNotes(store, ['펌프']).length, N.allTags(store).length], [1, 1, 0]);
+    assertEqual([N.counts(store)[N.FILTER_ALL], N.counts(store)[N.FILTER_TRASH]], [1, 1]);
+    assertEqual(N.listNotes(store, { filter: N.FILTER_TRASH }).map((n) => n.id), ['가']);
+    assertEqual(N.sanitizeStore(JSON.parse(JSON.stringify(store))).notes['가'].deletedAt, 50, '저장');
+    assertEqual(N.restoreNote(store, '가').notes['가'], before);
+    assertEqual(Object.keys(N.emptyTrash(store).notes), ['나']);
+    const locked = N.updateNote(store, '나', { locked: true });
+    assert(N.trashNote(locked, '나') === locked, '잠긴 노트');
+  });
+
+  test('정렬 · 사본 · 목차 · 글자 수 · 마크다운 파일', () => {
+    const store = made(made(N.emptyStore(), '나10', 'x', 5), '나9', 'y', 1);
+    const ids = (sort) => N.listNotes(store, { sort }).map((n) => n.id);
+    assertEqual([ids('updated'), ids('created'), ids('title')], [['나10', '나9'], ['나10', '나9'], ['나9', '나10']]);
+    const copy = N.duplicateNote(store, '나10', { id: 'c', now: 7 }).note;
+    assertEqual([copy.title, copy.blocks[0].text, copy.blocks[0].id !== store.notes['나10'].blocks[0].id], ['나10 (사본)', 'x', true]);
+    const blocks = [J.createBlock('h1', '**안건**'), J.createBlock('text', '가 나다'), J.createBlock('h2', '')];
+    assertEqual(J.outline(blocks).map((o) => [o.level, o.text]), [[1, '안건']]);
+    assertEqual(J.stats(blocks), { chars: 5, words: 3 });
+    assertEqual(N.noteToMarkdown({ title: '회의', tags: ['A'], blocks: [J.createBlock('bullet', '점')] }), '# 회의\n\n- 점\n\n#A\n');
+  });
+
   // ---------------------------------------------------------------- 결과 표시
 
   const failed = results.filter((r) => !r.ok);

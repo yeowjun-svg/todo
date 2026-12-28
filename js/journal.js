@@ -18,6 +18,7 @@
   const U = window.UpnoteCore;
   const Core = window.TodoCore;
   const App = window.TodoApp;
+  const History = window.NoteHistory;
 
   const OLD_JOURNAL_KEY = 'todo-app/journal/v1'; // 예전 일기(읽기만 한다)
   const OLD_JOURNAL_MOVED_KEY = 'todo-app/journal-moved/v1'; // 노트로 옮겼으면 '1' — 이 기기에만
@@ -117,6 +118,26 @@
     oldStatus: byId('nt-old-status'),
     slash: byId('jr-slash'),
     blockMenu: byId('jr-block-menu'),
+    trashed: byId('nt-trashed'),
+    restore: byId('nt-restore'),
+    purge: byId('nt-purge'),
+    focusMode: byId('nt-focus'),
+    more: byId('nt-more'),
+    toc: byId('nt-toc'),
+    tocList: byId('nt-toc-list'),
+    backlinks: byId('nt-backlinks'),
+    backlinksTitle: byId('nt-backlinks-title'),
+    backlinksList: byId('nt-backlinks-list'),
+    sort: byId('nt-sort'),
+    emptyTrash: byId('nt-empty-trash'),
+    format: byId('nt-format'),
+    hvDialog: byId('hv-dialog'),
+    hvTitle: byId('hv-title'),
+    hvEmpty: byId('hv-empty'),
+    hvBody: byId('hv-body'),
+    hvList: byId('hv-list'),
+    hvPreview: byId('hv-preview'),
+    hvRestore: byId('hv-restore'),
     dialog: byId('mt-dialog'),
     dialogTitle: byId('mt-dialog-title'),
     dialogMessage: byId('mt-dialog-message'),
@@ -135,6 +156,7 @@
     todo: '할 일',
     quote: '인용',
     callout: '강조할 내용',
+    code: '코드 (끝의 빈 줄에서 Enter를 누르면 나가요)',
     toggle: '토글 제목 (Enter로 안쪽 내용 쓰기)',
   };
   const TYPE_NAMES = Object.fromEntries(J.COMMANDS.map((c) => [c.type, c.label]));
@@ -149,6 +171,8 @@
   const MAX_FOLDS = 500;
   /** 접어 둔 토글 id(이 기기에만 저장 — 접고 펴도 노트가 '수정됨'이 되지 않는다) */
   const folded = new Set(loadFolds());
+  const SORT_KEY = 'todo-app/note-sort/v1';
+  let noteSort = loadSort(); // 노트 목록 정렬(이 기기에만)
   let noteFilter = N.FILTER_ALL; // 노트 목록 필터: 전체 · 고정 · 노트북 없음 · 노트북 id
   let noteTag = ''; // 고른 태그(없으면 '')
   const MAX_FOUND = 20; // 통합 검색에서 상대 쪽 결과를 보여 줄 개수
@@ -196,10 +220,19 @@
     return id ? notes.notes[id] || null : null;
   }
 
-  /** 열린 노트가 잠겨 있는지(잠기면 읽기만) */
+  function loadSort() {
+    try {
+      const value = storage?.getItem(SORT_KEY);
+      return N.SORTS.some((s) => s.key === value) ? value : 'updated';
+    } catch {
+      return 'updated';
+    }
+  }
+
+  /** 열린 노트가 읽기만 되는지(잠갔거나 휴지통에 있음) */
   function isLocked() {
     const note = openNote();
-    return Boolean(note && note.locked);
+    return Boolean(note && (note.locked || note.deletedAt));
   }
 
   function go(target) {
@@ -215,6 +248,8 @@
         flush();
         closeSlash();
         closeMenu();
+        hideFormat();
+        setFocusMode(false);
         date = null;
         blocks = null;
       }
@@ -234,10 +269,14 @@
     clearAllSelected();
     els.upImportForm.hidden = true;
     els.upLinkForm.hidden = true;
+    els.more.open = false;
+    hideFormat();
     date = target;
     const note = openNote();
     if (note) {
       blocks = structuredClone(note.blocks);
+      els.ntTitle.value = note.title; // 제목 칸에 커서가 남아 있어도 새로 연 노트의 것으로
+      els.ntTags.value = note.tags.join(', ');
     } else {
       blocks = null;
       if (isNote(target)) {
@@ -246,6 +285,7 @@
         history.replaceState(null, '', '#/notes');
       }
     }
+    if (!blocks) setFocusMode(false);
     renderPage();
     renderBlocks();
     renderNotesSide();
@@ -268,7 +308,9 @@
     saveTimer = null;
     if (!blocks || !isNote(date)) return;
     const now = Date.now();
+    const before = openNote();
     notes = N.updateNote(notes, noteIdOf(date), { blocks }, now);
+    if (openNote() !== before) History.record(before);
     setStatus(saveNotes() ? '저장됨 · ' + timeFormat.format(new Date(now)) : '저장 실패');
     renderPage();
     renderNotesSide();
@@ -488,6 +530,8 @@
     if (!row) return;
     const text = row.querySelector('.jr-text');
     if (!text) {
+      const cells = row.querySelectorAll('.jr-cell');
+      if (cells.length) return focusCell(cells[offset === 'end' ? cells.length - 1 : 0]);
       row.querySelector('.jr-divider')?.focus();
       return;
     }
@@ -517,6 +561,7 @@
     els.foot.hidden = !blocks || isLocked();
     els.blocks.classList.toggle('is-locked', isLocked());
     renderNoteHead();
+    renderInfo();
   }
 
   /**
@@ -532,7 +577,10 @@
     if (!restore && keepFocus && els.blocks.contains(document.activeElement)) {
       const active = document.activeElement;
       const row = active.closest('.jr-block');
-      if (row) {
+      if (row && active.classList.contains('jr-cell')) {
+        const at = Array.from(row.querySelectorAll('.jr-cell')).indexOf(active);
+        restore = { id: row.dataset.id, part: 'jr-cell', cell: at, offset: caretOffset(active) };
+      } else if (row) {
         const part = active.classList.contains('jr-text') ? 'text' : active.className.split(' ')[0];
         restore = { id: row.dataset.id, offset: part === 'text' ? caretOffset(active) : 'end', part };
       }
@@ -543,7 +591,8 @@
     applyFolds();
     renderPage();
     if (restore) {
-      if (!restore.part || restore.part === 'text') focusBlock(restore.id, restore.offset);
+      if (restore.part === 'jr-cell') focusCell(rowOf(restore.id)?.querySelectorAll('.jr-cell')[restore.cell], restore.offset);
+      else if (!restore.part || restore.part === 'text') focusBlock(restore.id, restore.offset);
       else rowOf(restore.id)?.querySelector('.' + restore.part)?.focus({ preventScroll: true });
     }
   }
@@ -560,6 +609,236 @@
       plaintextOnly = false;
     }
     el.contentEditable = 'true';
+  }
+
+  // ---- 글 안의 서식: 표시 글자(**, ==, [[ …)도 DOM에 그대로 두고 커서가 없을 때 CSS로 숨긴다
+
+  function decorated(nodes) {
+    const TAGS = { bold: 'strong', italic: 'em', strike: 's', mark: 'mark', code: 'code' };
+    return nodes.flatMap((node) => {
+      if (!node.children) return [document.createTextNode(node.text)];
+      const el = document.createElement(TAGS[node.type] || 'a');
+      el.append(...decorated(node.children));
+      if (node.type === 'url') {
+        el.className = 'md-link';
+        el.href = node.text;
+        el.title = node.text;
+      } else if (node.type === 'link') {
+        el.className = 'md-link md-note';
+        const target = N.findByTitle(notes, node.text);
+        el.dataset.title = node.text;
+        el.href = target ? '#/notes/' + encodeURIComponent(target.id) : '#/notes';
+        el.classList.toggle('is-missing', !target);
+        el.title = target ? '노트 열기' : '아직 없는 노트예요. 누르면 만들어요';
+      }
+      const sign = (text) => (text ? [Object.assign(document.createElement('span'), { className: 'md-sign', textContent: text })] : []);
+      return [...sign(node.open), el, ...sign(node.close)];
+    });
+  }
+
+  function fillText(el, block, text = block.text) {
+    if (block.code || !text) el.textContent = text;
+    else el.replaceChildren(...decorated(J.parseInline(text)));
+  }
+
+  function openLink(link) {
+    if (!link.classList.contains('md-note')) {
+      window.open(link.href, '_blank', 'noopener');
+      return;
+    }
+    flush();
+    const title = link.dataset.title;
+    let note = N.findByTitle(notes, title);
+    if (!note) {
+      const from = openNote();
+      const result = N.createNote(notes, { title, notebookId: from ? from.notebookId : null });
+      notes = result.store;
+      note = result.note;
+      saveNotes();
+    }
+    go(NOTE_PREFIX + note.id);
+  }
+
+  // ---- 서식 막대
+
+  /** 지금 글자를 선택한 블록 { el, block, index, start, end }. 없으면 null */
+  function pickedText() {
+    const el = document.activeElement;
+    if (!blocks || isLocked() || !el || !el.classList.contains('jr-text')) return null;
+    const found = blockOfEl(el);
+    const sel = found && !found.block.code && selectionOffsets(el);
+    return sel && !sel.collapsed && sel.end > sel.start ? { el, ...found, start: sel.start, end: sel.end } : null;
+  }
+
+  function hideFormat() {
+    els.format.hidden = true;
+  }
+
+  function updateFormat() {
+    if (els.format.hidden && els.root.hidden) return;
+    if (composing || slash || menu || !pickedText()) return hideFormat();
+    const rect = window.getSelection().getRangeAt(0).getBoundingClientRect();
+    els.format.hidden = false;
+    const { offsetWidth: width, offsetHeight: height } = els.format;
+    const touch = window.matchMedia('(pointer: coarse)').matches; // 휴대폰은 위쪽에 복사·붙여넣기 메뉴가 뜬다
+    let top = touch ? rect.bottom + 14 : rect.top - height - 8;
+    if (top < 8) top = rect.bottom + 8;
+    els.format.style.top = Math.min(top, window.innerHeight - height - 8) + 'px';
+    els.format.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)) + 'px';
+  }
+
+  function applyMark(kind) {
+    const picked = pickedText();
+    if (!picked) {
+      setStatus('먼저 글자를 선택해 주세요');
+      return;
+    }
+    const { el, block, index } = picked;
+    const next = J.toggleMark(readText(el), picked.start, picked.end, kind);
+    if (!next || Array.from(next.text).length > J.MAX_BLOCK_TEXT) return;
+    blocks[index] = { ...block, text: next.text };
+    fillText(el, blocks[index]);
+    setCaret(el, next.end);
+    const end = window.getSelection().getRangeAt(0).cloneRange();
+    setCaret(el, next.start);
+    const start = window.getSelection().getRangeAt(0);
+    window.getSelection().setBaseAndExtent(start.startContainer, start.startOffset, end.startContainer, end.startOffset);
+    scheduleSave();
+    updateFormat();
+  }
+
+  // ---- 표
+
+  function focusCell(cell, offset = 'end') {
+    if (!cell) return;
+    cell.focus({ preventScroll: true });
+    if (!isLocked()) setCaret(cell, offset);
+    cell.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  function buildTable(block) {
+    const wrap = document.createElement('div');
+    wrap.className = 'jr-table';
+    const table = document.createElement('table');
+    J.tableRows(block.text).forEach((cells, r) => {
+      const tr = table.insertRow();
+      cells.forEach((text, c) => {
+        const td = document.createElement(r === 0 ? 'th' : 'td');
+        const cell = document.createElement('div');
+        cell.className = 'jr-cell';
+        makeEditable(cell);
+        cell.setAttribute('role', 'textbox');
+        cell.setAttribute('aria-label', `${r + 1}줄 ${c + 1}칸`);
+        fillText(cell, block, text);
+        td.append(cell);
+        tr.append(td);
+      });
+    });
+    const scroll = document.createElement('div');
+    scroll.className = 'jr-table-scroll';
+    scroll.append(table);
+    wrap.append(scroll);
+    if (!isLocked()) {
+      const tools = document.createElement('div');
+      tools.className = 'jr-table-tools';
+      for (const [action, label] of [['row', '+ 줄'], ['col', '+ 칸'], ['delRow', '이 줄 삭제'], ['delCol', '이 칸 삭제']]) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.table = action;
+        button.textContent = label;
+        tools.append(button);
+      }
+      tools.addEventListener('mousedown', (event) => event.preventDefault()); // 고른 칸의 포커스 유지
+      wrap.append(tools);
+    }
+    return wrap;
+  }
+
+  /** 화면의 표 → 2차원 배열 */
+  function readTable(row) {
+    return Array.from(row.querySelectorAll('tr')).map((tr) => Array.from(tr.querySelectorAll('.jr-cell')).map(readText));
+  }
+
+  function cellAt(cell) {
+    return { r: cell.closest('tr').rowIndex, c: cell.closest('td, th').cellIndex };
+  }
+
+  /** 표를 바꾼 뒤 다시 그리고 (r, c) 칸에 커서를 둔다. */
+  function setTable(index, rows, r, c) {
+    const text = J.tableText(rows);
+    if (Array.from(text).length > J.MAX_BLOCK_TEXT) {
+      setStatus('표가 너무 커요. 표를 나눠 주세요.');
+      return;
+    }
+    const { id } = blocks[index];
+    blocks[index] = { ...blocks[index], text };
+    structural(null);
+    const tr = rowOf(id)?.querySelectorAll('tr')[Math.min(r, rows.length - 1)];
+    focusCell(tr?.querySelectorAll('.jr-cell')[Math.min(c, rows[0].length - 1)]);
+  }
+
+  function tableAction(found, action) {
+    const cell = found.row.contains(document.activeElement) ? document.activeElement.closest('.jr-cell') : null;
+    const rows = readTable(found.row);
+    const { r, c } = cell ? cellAt(cell) : { r: rows.length - 1, c: rows[0].length - 1 };
+    if (action === 'row') {
+      rows.splice(r + 1, 0, rows[0].map(() => ''));
+      setTable(found.index, rows, r + 1, 0);
+    } else if (action === 'col') {
+      rows.forEach((x) => x.splice(c + 1, 0, ''));
+      setTable(found.index, rows, r, c + 1);
+    } else if (action === 'delRow' && rows.length > 1) {
+      rows.splice(r, 1);
+      setTable(found.index, rows, r, c);
+    } else if (action === 'delCol' && rows[0].length > 1) {
+      rows.forEach((x) => x.splice(c, 1));
+      setTable(found.index, rows, r, c);
+    }
+  }
+
+  function onCellKey(event, found) {
+    if (event.isComposing || event.keyCode === 229) return;
+    const cell = event.target;
+    const cells = Array.from(found.row.querySelectorAll('.jr-cell'));
+    const at = cells.indexOf(cell);
+    const width = found.row.querySelectorAll('tr')[0].cells.length;
+    const move = (to) => {
+      event.preventDefault();
+      if (cells[to]) focusCell(cells[to]);
+      else focusNeighbor(found.index, to < 0 ? -1 : 1, to < 0 ? 'end' : 0);
+    };
+    if (event.key === 'Tab') {
+      if (!event.shiftKey && at === cells.length - 1) {
+        event.preventDefault();
+        tableAction(found, 'row');
+      } else if (event.shiftKey ? at > 0 : true) move(at + (event.shiftKey ? -1 : 1));
+    } else if (event.key === 'Enter') {
+      if (cells[at + width]) move(at + width);
+      else {
+        event.preventDefault();
+        insertAfter(found.index, 'text');
+      }
+    } else if (event.key === 'ArrowUp' && !event.shiftKey && onFirstLine(cell)) move(at - width);
+    else if (event.key === 'ArrowDown' && !event.shiftKey && onLastLine(cell)) move(at + width);
+    else if (event.key === 'Escape') cell.blur();
+  }
+
+  /** 엑셀 등에서 복사한 여러 칸은 이 칸부터 채운다(모자라면 줄·칸을 늘린다). */
+  function pasteCells(cell, found, pasted) {
+    const src = J.tableRows(pasted.replace(/\n+$/, ''));
+    if (src.length === 1 && src[0].length === 1) {
+      document.execCommand('insertText', false, src[0][0]);
+      return;
+    }
+    const rows = readTable(found.row);
+    const { r, c } = cellAt(cell);
+    const width = Math.max(rows[0].length, c + src[0].length);
+    while (rows.length < r + src.length) rows.push([]);
+    for (const x of rows) while (x.length < width) x.push('');
+    src.forEach((line, i) => line.forEach((text, j) => {
+      rows[r + i][c + j] = text;
+    }));
+    setTable(found.index, rows, r + src.length - 1, c + src[0].length - 1);
   }
 
   // ---- 할 일 블록 ↔ 할 일
@@ -680,6 +959,12 @@
       return row;
     }
 
+    if (block.table) {
+      row.append(buildTable(block));
+      return row;
+    }
+    row.classList.toggle('is-code', block.code === true);
+
     if (block.toggle) {
       const fold = document.createElement('button');
       fold.type = 'button';
@@ -707,12 +992,12 @@
     const text = document.createElement('div');
     text.className = 'jr-text';
     makeEditable(text);
-    text.spellcheck = true;
+    text.spellcheck = !block.code;
     text.setAttribute('role', 'textbox');
     text.setAttribute('aria-multiline', 'true');
     text.setAttribute('aria-label', TYPE_NAMES[J.kindOf(block)]);
     text.dataset.placeholder = PLACEHOLDERS[J.kindOf(block)] || '';
-    text.textContent = block.text;
+    fillText(text, block);
     if (J.isHeading(block.type)) text.setAttribute('aria-level', block.type.slice(1));
     row.append(text);
     updateLink(row, block);
@@ -744,6 +1029,7 @@
   function renderNoteHead() {
     const note = openNote();
     if (!note) {
+      els.trashed.hidden = true;
       document.title = '노트';
       return;
     }
@@ -753,11 +1039,13 @@
     renderUpnote(note);
     els.ntPin.setAttribute('aria-pressed', String(note.pinned));
     els.ntPin.textContent = note.pinned ? '📌 맨 위에 고정됨' : '📌 맨 위에 고정';
+    els.ntHead.classList.toggle('is-trashed', Boolean(note.deletedAt));
+    els.trashed.hidden = !note.deletedAt;
     els.ntLock.setAttribute('aria-pressed', String(isLocked()));
     els.ntLock.textContent = isLocked() ? '🔒 잠김 · 풀기' : '🔓 잠금';
     els.ntTemplate.setAttribute('aria-pressed', String(note.template === true));
     els.ntTemplate.textContent = note.template ? '📄 양식으로 쓰는 중' : '📄 양식으로 쓰기';
-    els.ntLocked.hidden = !isLocked();
+    els.ntLocked.hidden = !note.locked;
     els.ntTitle.readOnly = isLocked();
     els.ntTags.readOnly = isLocked();
     els.upImport.disabled = isLocked();
@@ -767,8 +1055,32 @@
     const path = N.notebookPath(notes, note.notebookId);
     if (path) bits.push(path);
     if (note.updatedAt) bits.push('수정 ' + whenText(note.updatedAt));
+    if (blocks) bits.push(`글자 ${J.stats(blocks).chars.toLocaleString('ko-KR')}`);
     els.ntSub.textContent = bits.join(' · ');
     document.title = '노트 · ' + N.displayTitle(note);
+  }
+
+  /** 목차(제목이 둘 이상일 때)와 이 노트로 온 링크 */
+  function renderInfo() {
+    const note = blocks ? openNote() : null;
+    const heads = blocks ? J.outline(blocks) : [];
+    els.toc.hidden = heads.length < 2;
+    const link = (href, text) => Object.assign(document.createElement('a'), { href, textContent: text });
+    const item = (child) => {
+      const li = document.createElement('li');
+      li.append(child);
+      return li;
+    };
+    els.tocList.replaceChildren(...heads.map((h) => {
+      const button = Object.assign(document.createElement('button'), { type: 'button', textContent: h.text });
+      button.dataset.id = h.id;
+      button.dataset.level = String(h.level);
+      return item(button);
+    }));
+    const from = note && !note.deletedAt ? N.backlinks(notes, note.id) : [];
+    els.backlinks.hidden = from.length === 0;
+    els.backlinksTitle.textContent = `이 노트로 링크한 노트 (${from.length})`;
+    els.backlinksList.replaceChildren(...from.map((n) => item(link('#/notes/' + encodeURIComponent(n.id), N.displayTitle(n)))));
   }
 
   /** 노트 태그 칩들. active: 눌려 있는 태그 */
@@ -787,6 +1099,7 @@
   function filterLabel(filter) {
     if (filter === N.FILTER_PINNED) return '고정한 노트';
     if (filter === N.FILTER_NONE) return '노트북 없음';
+    if (filter === N.FILTER_TRASH) return '휴지통';
     if (filter && filter !== N.FILTER_ALL && notes.notebooks[filter]) return N.notebookPath(notes, filter);
     return '전체 노트';
   }
@@ -825,7 +1138,7 @@
   }
 
   function renderNotesSide() {
-    if (noteFilter !== N.FILTER_ALL && noteFilter !== N.FILTER_PINNED && noteFilter !== N.FILTER_NONE && !notes.notebooks[noteFilter]) {
+    if (![N.FILTER_ALL, N.FILTER_PINNED, N.FILTER_NONE, N.FILTER_TRASH].includes(noteFilter) && !notes.notebooks[noteFilter]) {
       noteFilter = N.FILTER_ALL; // 다른 기기에서 지운 노트북
     }
     const counts = N.counts(notes);
@@ -838,6 +1151,7 @@
       items.push(bookButton(book.id, book.name, counts[book.id]));
       for (const child of children) items.push(bookButton(child.id, child.name, counts[child.id], 1));
     }
+    items.push(bookButton(N.FILTER_TRASH, '🗑 휴지통', counts[N.FILTER_TRASH]));
     els.ntBooks.replaceChildren(...items);
     const bookSelected = Boolean(notes.notebooks[noteFilter]);
     els.ntBookActions.hidden = !bookSelected;
@@ -855,9 +1169,13 @@
     els.ntTagList.replaceChildren(...chips);
     els.ntTagEmpty.hidden = chips.length > 0;
 
-    const list = N.listNotes(notes, { filter: noteFilter, tag: noteTag });
+    const inTrash = noteFilter === N.FILTER_TRASH;
+    const list = N.listNotes(notes, { filter: noteFilter, tag: inTrash ? '' : noteTag, sort: noteSort });
+    els.sort.value = noteSort;
+    els.sort.hidden = inTrash;
+    els.emptyTrash.hidden = !inTrash || !list.length;
     const openId = noteIdOf(date);
-    els.ntListTitle.textContent = `${filterLabel(noteFilter)}${noteTag ? ' · #' + noteTag : ''} (${list.length})`;
+    els.ntListTitle.textContent = `${filterLabel(noteFilter)}${noteTag && !inTrash ? ' · #' + noteTag : ''} (${list.length})`;
     els.ntList.replaceChildren(
       ...list.map((note) => {
         const li = document.createElement('li');
@@ -887,11 +1205,11 @@
         pin.title = note.pinned ? '맨 위 고정 풀기' : '맨 위에 고정';
         pin.setAttribute('aria-pressed', String(note.pinned));
         pin.setAttribute('aria-label', `‘${N.displayTitle(note)}’ 맨 위에 고정`);
-        li.append(a, pin);
+        li.append(a, ...(inTrash ? [] : [pin]));
         return li;
       })
     );
-    els.ntListEmpty.textContent = noteTag ? '찾는 노트가 없어요.' : '노트가 없어요. 위에서 새 노트를 만들어 보세요.';
+    els.ntListEmpty.textContent = inTrash ? '휴지통이 비어 있어요.' : noteTag ? '찾는 노트가 없어요.' : '노트가 없어요. 위에서 새 노트를 만들어 보세요.';
     els.ntListEmpty.hidden = list.length > 0;
     const total = counts[N.FILTER_ALL];
     els.ntHomeText.textContent = total
@@ -1175,6 +1493,7 @@
     const plan = importPlan();
     if (!note || !plan || !plan.blocks.length || !blocks || isLocked()) return;
     flush();
+    History.record(openNote(), { force: true });
     importUndo = { noteId: note.id, blocks: structuredClone(blocks), tags: note.tags.slice() };
     const kept = mode === 'append' ? blocks.filter((b, i) => i < blocks.length - 1 || b.type === 'divider' || b.text.trim()) : [];
     blocks = [...kept, ...plan.blocks];
@@ -1299,6 +1618,7 @@
     if (!blocks) return;
     const ok = await ask({ title: '페이지 내용을 모두 지울까요?', message: '이 페이지의 블록이 모두 지워져요.', ok: '모두 지우기', danger: true });
     if (!ok) return;
+    History.record(openNote(), { force: true });
     blocks = [J.createBlock('text')];
     structural({ id: blocks[0].id, offset: 0 });
   }
@@ -1351,7 +1671,7 @@
     marker.textContent = block.type === 'todo' && block.checked ? '☑' : RESULT_MARKERS[block.type] || '';
     const text = document.createElement('span');
     text.className = 'jr-result-text';
-    text.append(highlighted(block.text, terms));
+    text.append(highlighted(J.displayText(block), terms));
     button.append(marker, text);
     item.append(button);
     return item;
@@ -1474,6 +1794,7 @@
     const el = textElOf(id);
     if (index === -1 || !el) return;
     const block = blocks[index];
+    if (block.code) return; // 코드 안의 Enter는 줄바꿈(onKeydown)
     const text = readText(el);
     const sel = selectionOffsets(el) || { start: text.length, end: text.length };
     const before = text.slice(0, sel.start);
@@ -1538,6 +1859,11 @@
 
   function convertTo(index, type, { focus = true } = {}) {
     const block = blocks[index];
+    if (type === 'table') {
+      blocks[index] = J.convertBlock(block, type);
+      structural(focus ? { id: block.id, offset: 0 } : null);
+      return;
+    }
     if (type === 'divider') {
       // 구분선으로 바꾸면 글은 아래 새 텍스트 블록으로
       const divider = J.createBlock('divider', '', { id: block.id, inside: block.inside });
@@ -1551,7 +1877,7 @@
   }
 
   function insertAfter(index, type, { at, inside } = slotAfter(index)) {
-    const created = J.createBlock(type, '', { inside });
+    const created = type === 'table' ? J.convertBlock(J.createBlock('text', '', { inside }), type) : J.createBlock(type, '', { inside });
     const added = type === 'divider' ? [created, J.createBlock('text', '', { inside })] : [created];
     blocks.splice(at, 0, ...added);
     structural({ id: added[added.length - 1].id, offset: 0 });
@@ -1568,6 +1894,19 @@
 
   function onInput(event) {
     const el = event.target;
+    if (el.classList.contains('jr-cell')) {
+      const at = blockOfEl(el);
+      if (!at) return;
+      if (readText(el) === '' && el.childNodes.length) el.textContent = '';
+      const value = J.tableText(readTable(at.row));
+      if (Array.from(value).length > J.MAX_BLOCK_TEXT) {
+        setStatus('표가 너무 커서 더 저장할 수 없어요. 표를 나눠 주세요.');
+        return;
+      }
+      blocks[at.index] = { ...at.block, text: value };
+      scheduleSave();
+      return;
+    }
     if (!el.classList.contains('jr-text')) return;
     const found = blockOfEl(el);
     if (!found) return;
@@ -1581,7 +1920,7 @@
     }
 
     // 줄 머리 단축 표기(텍스트 블록, 방금 적은 표기 바로 뒤에 커서가 있을 때만)
-    if (block.type === 'text' && !event.isComposing && !composing) {
+    if (J.kindOf(block) === 'text' && !event.isComposing && !composing) {
       const shortcut = J.detectShortcut(text);
       if (shortcut && caretOffset(el) === text.length - shortcut.text.length) {
         closeSlash();
@@ -1603,7 +1942,10 @@
     }
     scheduleSave();
 
-    if (event.inputType === 'insertText' && event.data === '/') {
+    if (block.code) return;
+    if (!slash && /^insert/.test(event.inputType || '') && text.slice(0, caretOffset(el)).endsWith('[[')) {
+      openLinkMenu(block.id, caretOffset(el) - 2);
+    } else if (event.inputType === 'insertText' && event.data === '/' && !(slash && slash.kind === 'link')) {
       const at = caretOffset(el) - 1;
       if (at === 0 || /\s/.test(text[at - 1] || '')) openSlash(block.id, at);
     } else if (slash && slash.id === block.id) {
@@ -1615,6 +1957,11 @@
     const target = event.target;
     if (allSelected) return onAllSelectedKey(event);
     if (target.classList.contains('jr-divider')) return onDividerKey(event);
+    if (target.classList.contains('jr-cell')) {
+      const at = blockOfEl(target);
+      if (at) onCellKey(event, at);
+      return;
+    }
     if (!target.classList.contains('jr-text')) return;
     const found = blockOfEl(target);
     if (!found) return;
@@ -1623,7 +1970,7 @@
     if (slash && slash.id === block.id && onSlashKey(event)) return;
     if (event.key === 'Enter') shiftEnter = event.shiftKey;
     if (event.isComposing || event.keyCode === 229) {
-      if (event.key === 'Enter' && !event.shiftKey) splitAfterComposition = block.id;
+      if (event.key === 'Enter' && !event.shiftKey && !block.code) splitAfterComposition = block.id;
       return;
     }
 
@@ -1637,6 +1984,30 @@
         selectAllBlocks();
         return;
       }
+    }
+    if (mod && !event.altKey && !block.code) {
+      const key = event.key.toLowerCase();
+      const kind = event.shiftKey ? { x: 'strike', h: 'mark' }[key] : { b: 'bold', i: 'italic', e: 'code', k: 'link' }[key];
+      if (kind) {
+        event.preventDefault();
+        applyMark(kind);
+        return;
+      }
+    }
+    if (block.code && event.key === 'Enter' && !event.altKey) {
+      event.preventDefault();
+      const text = readText(target);
+      const at = selectionOffsets(target) || { start: text.length, end: text.length };
+      if (mod || (!event.shiftKey && at.start === text.length && text.endsWith('\n'))) {
+        blocks[index] = { ...block, text: text.replace(/\n$/, '') };
+        insertAfter(index, 'text');
+      } else typeCode(target, index, '\n');
+      return;
+    }
+    if (block.code && event.key === 'Tab' && !event.shiftKey && !mod) {
+      event.preventDefault();
+      typeCode(target, index, '  ');
+      return;
     }
     if (event.key === 'Enter' && mod && block.type === 'todo') {
       event.preventDefault();
@@ -1680,13 +2051,16 @@
 
     if (event.key === 'Backspace' && sel.start === 0) {
       event.preventDefault();
-      if (block.type !== 'text') {
+      if (J.kindOf(block) !== 'text') {
         blocks[index] = J.convertBlock(block, 'text');
         structural({ id: block.id, offset: 0 });
       } else if (index > 0) {
         const prev = blocks[index - 1];
         if (text === '' && rowOf(prev.id)?.hidden) removeBlock(index); // 접힌 토글 아래의 빈 줄이면 토글 제목으로 간다
-        else if (!J.isEditable(prev.type)) {
+        else if (prev.table) {
+          if (text === '') removeBlock(index); // 표는 지우지 않고 마지막 칸으로 간다
+          else focusBlock(prev.id, 'end');
+        } else if (!J.isEditable(prev)) {
           blocks.splice(index - 1, 1);
           structural({ id: block.id, offset: 0 });
         } else {
@@ -1704,7 +2078,8 @@
       event.preventDefault();
       if (rowOf(blocks[index + 1].id)?.hidden) return setFolded(block.id, false); // 접힌 내용이 모르게 합쳐지지 않도록 먼저 펼친다
       const next = blocks[index + 1];
-      if (!J.isEditable(next.type)) {
+      if (next.table) return focusBlock(next.id, 0);
+      if (!J.isEditable(next)) {
         blocks.splice(index + 1, 1);
       } else {
         blocks[index] = { ...block, text: text + next.text };
@@ -1726,6 +2101,19 @@
       event.preventDefault();
       focusNeighbor(index, 1, 0);
     }
+  }
+
+  /** 코드 블록의 커서 자리에 글(줄바꿈 등)을 넣는다. */
+  function typeCode(el, index, insert) {
+    const text = readText(el);
+    const sel = selectionOffsets(el) || { start: text.length, end: text.length };
+    const next = text.slice(0, sel.start) + insert + text.slice(sel.end);
+    if (Array.from(next).length > J.MAX_BLOCK_TEXT) return;
+    blocks[index] = { ...blocks[index], text: next };
+    el.textContent = next;
+    if (next.endsWith('\n')) el.append(document.createElement('br')); // 끝의 빈 줄이 보이게(readText가 뺀다)
+    setCaret(el, sel.start + insert.length);
+    scheduleSave();
   }
 
   function onDividerKey(event) {
@@ -1750,8 +2138,18 @@
     }
   }
 
+  /** keydown으로 잡지 못한 Enter: '/'·'[[' 메뉴가 열려 있으면 고르고, 아니면 줄을 나눈다. */
+  function enterAt(id) {
+    if (slash && slash.id === id && slash.items.length) pickSlash(slash.items[slash.index]);
+    else splitBlock(id);
+  }
+
   /** 한글 조합 중 Enter 등 keydown으로 잡지 못한 줄 나누기를 여기서 처리한다. */
   function onBeforeInput(event) {
+    if (event.target.classList?.contains('jr-cell')) {
+      if (/^insert(Paragraph|LineBreak)$/.test(event.inputType)) event.preventDefault(); // 칸 안에는 줄바꿈이 없다
+      return;
+    }
     if (!event.target.classList?.contains('jr-text')) return;
     const isBreak = event.inputType === 'insertParagraph' || (event.inputType === 'insertLineBreak' && !shiftEnter);
     if (!isBreak) return;
@@ -1759,17 +2157,28 @@
     const found = blockOfEl(event.target);
     if (!found) return;
     if (composing) splitAfterComposition = found.block.id;
-    else splitBlock(found.block.id);
+    else enterAt(found.block.id);
   }
 
   function onPaste(event) {
-    const el = event.target.closest('.jr-text');
+    const el = event.target.closest('.jr-text, .jr-cell');
     if (!el) return;
     event.preventDefault();
     const pasted = (event.clipboardData?.getData('text/plain') || '').replace(/\r\n?/g, '\n');
     if (!pasted) return;
     const found = blockOfEl(el);
     if (!found) return;
+    if (el.classList.contains('jr-cell')) return pasteCells(el, found, pasted);
+    if (found.block.code) return typeCode(el, found.index, pasted);
+    const tables = J.pastedTables(pasted);
+    if (tables) {
+      const slot = slotAfter(found.index);
+      const made = tables.map((text) => J.createBlock('table', text, { inside: slot.inside }));
+      const empty = readText(el) === '' && J.kindOf(found.block) === 'text';
+      blocks.splice(empty ? found.index : slot.at, empty ? 1 : 0, ...made);
+      structural({ id: made[made.length - 1].id, offset: 'end' });
+      return;
+    }
     const lines = pasted.split('\n');
     if (lines.length === 1) {
       // 한 줄은 브라우저 입력으로 넣어 Ctrl+Z가 되게 한다
@@ -1789,16 +2198,13 @@
     const sel = selectionOffsets(el) || { start: text.length, end: text.length };
     const after = text.slice(sel.end);
     blocks[index] = { ...block, text: text.slice(0, sel.start) + lines[0] };
-    const created = lines.slice(1).map((line) => {
-      const shortcut = J.detectShortcut(line);
-      return J.createBlock(shortcut ? shortcut.type : 'text', shortcut ? shortcut.text : line, { inside });
-    });
+    const created = J.linesToBlocks(lines.slice(1), { inside });
     let last = created[created.length - 1];
     const lastLength = last.text.length;
-    if (J.isEditable(last.type)) last.text += after;
+    if (J.isEditable(last)) last.text += after;
     else if (after) created.push((last = J.createBlock('text', after, { inside })));
     blocks.splice(at, 0, ...created);
-    structural({ id: last.id, offset: J.isEditable(last.type) ? Math.min(lastLength, last.text.length) : 'end' });
+    structural({ id: last.id, offset: J.isEditable(last) ? Math.min(lastLength, last.text.length) : 'end' });
   }
 
   function setChecked(index, checked) {
@@ -1822,18 +2228,29 @@
   }
 
   function onClick(event) {
+    const link = event.target.closest('a.md-link');
+    if (link) {
+      event.preventDefault();
+      // 편집 중인 글의 링크는 Ctrl+클릭으로, 아니면 바로 연다
+      if (!link.closest('.jr-text, .jr-cell').matches(':focus') || event.ctrlKey || event.metaKey) openLink(link);
+      return;
+    }
     const button = event.target.closest('button');
     if (!button || !els.blocks.contains(button)) {
       // 페이지 아래 빈 곳을 누르면 마지막 블록(또는 새 블록)으로
       if (event.target === els.blocks && blocks) {
         const last = blocks[blocks.length - 1];
-        if (last && !last.inside && !last.toggle && J.isEditable(last.type) && last.text === '') focusBlock(last.id, 0);
+        if (last && !last.inside && !last.toggle && J.isEditable(last) && last.text === '') focusBlock(last.id, 0);
         else insertAfter(blocks.length - 1, 'text', { at: blocks.length, inside: false });
       }
       return;
     }
     const found = blockOfEl(button);
     if (!found) return;
+    if (button.dataset.table) {
+      tableAction(found, button.dataset.table);
+      return;
+    }
     if (button.classList.contains('jr-fold')) {
       setFolded(found.block.id, !folded.has(found.block.id));
       return;
@@ -1858,6 +2275,43 @@
     renderSlash();
   }
 
+  /** '[[' 뒤: 링크할 노트 고르기 */
+  function openLinkMenu(id, start) {
+    closeMenu();
+    slash = { kind: 'link', id, start, items: [], index: 0 };
+    updateSlash();
+  }
+
+  function linkItems(query) {
+    const items = N.suggestLinks(notes, query, noteIdOf(date)).map((n) => ({ type: '', icon: '📝', label: n.title, title: n.title }));
+    const title = query.trim();
+    if (title && !items.some((x) => x.title.toLowerCase() === title.toLowerCase())) {
+      items.push({ type: '', icon: '+', label: `‘${title}’ 새 노트로 링크`, title });
+    }
+    return items;
+  }
+
+  function applyLink(item) {
+    const { id, start } = slash;
+    closeSlash();
+    const index = indexOfId(id);
+    const el = textElOf(id);
+    if (index === -1 || !el) return;
+    const text = readText(el);
+    const rest = text.slice(Math.max(caretOffset(el), start + 2)).replace(/^\]\]/, '');
+    const head = `${text.slice(0, start)}[[${item.title}]]`;
+    blocks[index] = { ...blocks[index], text: head + rest };
+    fillText(el, blocks[index]);
+    el.focus({ preventScroll: true });
+    setCaret(el, head.length);
+    scheduleSave();
+  }
+
+  function pickSlash(item) {
+    if (slash.kind === 'link') applyLink(item);
+    else applySlash(item.type);
+  }
+
   function closeSlash() {
     if (!slash) return;
     slash = null;
@@ -1870,6 +2324,14 @@
     if (!el || document.activeElement !== el) return closeSlash();
     const text = readText(el);
     const caret = caretOffset(el);
+    if (slash.kind === 'link') {
+      const typed = text.slice(slash.start + 2, caret);
+      if (text.slice(slash.start, slash.start + 2) !== '[[' || caret < slash.start + 2 || /\n|\]\]/.test(typed) || typed.length > 60) return closeSlash();
+      slash.items = linkItems(typed);
+      slash.index = Math.min(slash.index, Math.max(0, slash.items.length - 1));
+      renderSlash();
+      return;
+    }
     if (text[slash.start] !== '/' || caret <= slash.start) return closeSlash();
     const query = text.slice(slash.start + 1, caret);
     if (query.includes('\n') || query.length > 20) return closeSlash();
@@ -1886,8 +2348,11 @@
     els.slash.replaceChildren(
       ...(slash.items.length
         ? slash.items.map((command, i) => menuButton(command, i === slash.index, 'option'))
-        : [Object.assign(document.createElement('p'), { className: 'jr-menu-empty', textContent: '일치하는 블록이 없어요' })])
+        : [Object.assign(document.createElement('p'), { className: 'jr-menu-empty', textContent: slash.kind === 'link' ? '링크할 노트 제목을 적어 주세요' : '일치하는 블록이 없어요' })])
     );
+    els.slash.querySelectorAll('.jr-menu-item').forEach((button, i) => {
+      button.dataset.index = String(i);
+    });
     els.slash.hidden = false;
     placeMenu(els.slash, caretRect(el));
     els.slash.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
@@ -1942,7 +2407,7 @@
     }
     if ((event.key === 'Enter' || event.key === 'Tab') && count) {
       event.preventDefault();
-      applySlash(slash.items[slash.index].type);
+      pickSlash(slash.items[slash.index]);
       return true;
     }
     if (event.key === 'Escape') {
@@ -2062,7 +2527,7 @@
   els.slash.addEventListener('mousedown', (event) => event.preventDefault()); // 편집 중인 블록의 포커스 유지
   els.slash.addEventListener('click', (event) => {
     const button = event.target.closest('.jr-menu-item');
-    if (button && slash) applySlash(button.dataset.type);
+    if (button && slash) pickSlash(slash.items[Number(button.dataset.index)]);
   });
 
   document.addEventListener('pointerdown', (event) => {
@@ -2075,6 +2540,7 @@
   });
   window.addEventListener('scroll', () => {
     if (slash) renderSlash();
+    if (!els.format.hidden) updateFormat();
     if (menu) closeMenu();
   }, { passive: true });
 
@@ -2193,22 +2659,186 @@
     composing = false;
     const id = splitAfterComposition;
     splitAfterComposition = null;
-    if (id) setTimeout(() => splitBlock(id), 0);
+    if (id) setTimeout(() => enterAt(id), 0);
   });
   els.blocks.addEventListener('focusout', (event) => {
     if (slash && !els.blocks.contains(event.relatedTarget)) closeSlash();
+    // 편집을 마친 글의 서식을 보여 준다(입력 중에는 한글 조합이 끊기지 않게 건드리지 않는다)
+    const el = event.target;
+    if (!el.isConnected || !el.matches('.jr-text, .jr-cell') || isLocked()) return;
+    const found = blockOfEl(el);
+    if (!found || found.block.code) return;
+    const text = readText(el);
+    if (el.firstElementChild || J.parseInline(text).some((n) => n.children)) fillText(el, found.block, text);
+  });
+  // 편집 중이 아닌 글의 링크를 누르면 커서를 넣지 않고 연다
+  els.blocks.addEventListener('mousedown', (event) => {
+    const link = event.target.closest('a.md-link');
+    if (link && !link.closest('.jr-text, .jr-cell').matches(':focus')) event.preventDefault();
+  });
+  document.addEventListener('selectionchange', updateFormat);
+  els.format.addEventListener('mousedown', (event) => event.preventDefault()); // 고른 글을 유지
+  els.format.addEventListener('click', (event) => {
+    const button = event.target.closest('button');
+    if (button) applyMark(button.dataset.mark);
   });
 
-  els.deleteBtn.addEventListener('click', async () => {
+  els.deleteBtn.addEventListener('click', () => {
     flush();
     const note = openNote();
-    if (!note || note.locked) return;
-    const ok = await ask({ title: `‘${N.displayTitle(note)}’ 노트를 삭제할까요?`, message: '되돌릴 수 없어요.', ok: '삭제', danger: true });
-    if (!ok) return;
-    notes = N.deleteNote(notes, note.id);
+    if (!note || isLocked()) return;
+    notes = N.trashNote(notes, note.id);
     saveNotes();
     blocks = null;
     go(NOTES_HOME);
+    onRoute();
+    els.ntHomeText.textContent = `‘${N.displayTitle(note)}’ 노트를 휴지통으로 옮겼어요. 노트북 목록의 [휴지통]에서 되살릴 수 있어요.`;
+  });
+  els.restore.addEventListener('click', () => {
+    const note = openNote();
+    if (!note) return;
+    notes = N.restoreNote(notes, note.id);
+    saveNotes();
+    noteFilter = N.FILTER_ALL;
+    open(date);
+    setStatus('노트를 되살렸어요');
+  });
+  /** 휴지통의 노트를 완전히 지운다. list: 지울 노트들 */
+  async function purge(list, title) {
+    const ok = await ask({ title, message: '되돌릴 수 없어요. 이전 버전도 함께 지워져요.', ok: '완전히 삭제', danger: true });
+    if (!ok) return;
+    for (const note of list) notes = N.deleteNote(N.updateNote(notes, note.id, { locked: false }), note.id);
+    saveNotes();
+    History.forget(list.map((n) => n.id));
+    if (isNote(date) && !openNote()) {
+      blocks = null;
+      go(NOTES_HOME);
+    }
+    renderNotesSide();
+  }
+  els.purge.addEventListener('click', () => {
+    const note = openNote();
+    if (note && note.deletedAt) purge([note], `‘${N.displayTitle(note)}’ 노트를 완전히 삭제할까요?`);
+  });
+  els.emptyTrash.addEventListener('click', () => {
+    const list = N.listNotes(notes, { filter: N.FILTER_TRASH });
+    if (list.length) purge(list, `휴지통의 노트 ${list.length}건을 완전히 삭제할까요?`);
+  });
+
+  els.sort.replaceChildren(...N.SORTS.map((s) => new Option(s.label, s.key)));
+  els.sort.addEventListener('change', () => {
+    noteSort = els.sort.value;
+    try {
+      storage?.setItem(SORT_KEY, noteSort);
+    } catch {
+      /* 저장하지 못해도 이번에는 적용된다 */
+    }
+    renderNotesSide();
+  });
+
+  // ---- 목차 · 집중 보기 · 더 보기
+
+  els.tocList.addEventListener('click', (event) => {
+    const id = event.target.closest('button')?.dataset.id;
+    if (!id) return;
+    revealBlock(id);
+    rowOf(id)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  });
+
+  function setFocusMode(on) {
+    document.body.classList.toggle('note-focus', on);
+    els.focusMode.setAttribute('aria-pressed', String(on));
+    els.focusMode.textContent = on ? '집중 보기 끝내기' : '집중 보기';
+  }
+  els.focusMode.addEventListener('click', () => setFocusMode(!document.body.classList.contains('note-focus')));
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return;
+    if (els.more.open) els.more.open = false;
+    else if (document.body.classList.contains('note-focus') && !event.target.closest?.('.jr-text, .jr-cell, input, select, textarea')) setFocusMode(false);
+  });
+  document.addEventListener('pointerdown', (event) => {
+    if (els.more.open && !els.more.contains(event.target)) els.more.open = false;
+  });
+
+  const MORE = {
+    history: openHistory,
+    duplicate() {
+      const copy = N.duplicateNote(notes, noteIdOf(date));
+      if (!copy) return;
+      notes = copy.store;
+      saveNotes();
+      go(NOTE_PREFIX + copy.note.id);
+      onRoute();
+      setStatus('사본을 만들었어요');
+    },
+    async link() {
+      const note = openNote();
+      if (!note.title) return setStatus('노트 제목을 먼저 적어 주세요');
+      const text = `[[${note.title}]]`;
+      let ok = true;
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        ok = fallbackCopy(text);
+      }
+      setStatus(ok ? '링크를 복사했어요. 다른 노트에 붙여 넣으세요' : '복사하지 못했어요');
+    },
+    markdown() {
+      const note = openNote();
+      const name = N.displayTitle(note).replace(/[\\/:*?"<>|]/g, ' ').trim().slice(0, 80) || '노트';
+      window.DocxExport.downloadBytes(N.noteToMarkdown(note), name + '.md', 'text/markdown;charset=utf-8');
+      setStatus('마크다운 파일을 받았어요');
+    },
+    print() {
+      document.body.classList.add('note-print');
+      window.addEventListener('afterprint', () => document.body.classList.remove('note-print'), { once: true });
+      window.print();
+    },
+  };
+  els.more.addEventListener('click', (event) => {
+    const action = event.target.closest('button')?.dataset.action;
+    if (!action || !openNote()) return;
+    els.more.open = false;
+    flush();
+    MORE[action]();
+  });
+
+  // ---- 이전 버전
+
+  let versions = [];
+  const versionFormat = new Intl.DateTimeFormat('ko-KR', { month: 'long', day: 'numeric', weekday: 'short', hour: 'numeric', minute: '2-digit' });
+
+  function previewVersion() {
+    const v = versions[els.hvList.selectedIndex];
+    els.hvPreview.textContent = v ? N.noteToText(v) : '';
+    els.hvPreview.scrollTop = 0;
+  }
+
+  async function openHistory() {
+    const note = openNote();
+    const list = await History.list(note.id);
+    if (openNote()?.id !== note.id) return;
+    versions = list;
+    els.hvTitle.textContent = `‘${N.displayTitle(note)}’ 이전 버전`;
+    els.hvEmpty.hidden = versions.length > 0;
+    els.hvBody.hidden = !versions.length;
+    els.hvRestore.hidden = !versions.length || isLocked();
+    els.hvList.replaceChildren(...versions.map((v, i) => new Option(versionFormat.format(new Date(v.at)), String(i))));
+    els.hvList.selectedIndex = versions.length ? 0 : -1;
+    previewVersion();
+    els.hvDialog.returnValue = '';
+    els.hvDialog.showModal();
+  }
+  els.hvList.addEventListener('change', previewVersion);
+  els.hvDialog.addEventListener('close', async () => {
+    const v = versions[els.hvList.selectedIndex];
+    versions = [];
+    if (els.hvDialog.returnValue !== 'ok' || !v || !blocks || isLocked()) return;
+    await History.record(openNote(), { force: true }); // 되돌리기 전 내용도 남긴다
+    blocks = structuredClone(v.blocks);
+    updateOpenNote({ title: v.title });
+    structural(null);
+    setStatus('이전 버전으로 되돌렸어요 · 되돌리기 전 내용도 이전 버전에 남아 있어요');
   });
 
   els.search.addEventListener('input', () => {
@@ -2283,6 +2913,21 @@
     setStatus('노트를 만들었어요');
   });
 
+  let titleBefore = null; // 제목을 고치기 시작할 때의 제목(링크를 함께 고치려고)
+  els.ntTitle.addEventListener('focus', () => {
+    titleBefore = openNote() ? { id: openNote().id, title: openNote().title } : null;
+  });
+  els.ntTitle.addEventListener('change', () => {
+    if (!titleBefore || !notes.notes[titleBefore.id]) return;
+    const { id, title } = titleBefore;
+    titleBefore = { id, title: notes.notes[id].title };
+    const result = N.renameLinks(notes, id, title);
+    if (!result.changed) return;
+    flush();
+    notes = N.renameLinks(notes, id, title).store;
+    saveNotes();
+    setStatus(`이 노트로 온 링크 ${result.changed}건도 새 제목으로 바꿨어요`);
+  });
   els.ntTitle.addEventListener('input', () => updateOpenNote({ title: els.ntTitle.value }, { later: true }));
   els.ntTitle.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' || event.isComposing) return;
@@ -2321,7 +2966,7 @@
   });
   App.onChange(onTodosChange);
   els.ntLock.addEventListener('click', () => {
-    if (!openNote()) return;
+    if (!openNote() || openNote().deletedAt) return;
     flush(); // 고치던 내용을 저장한 다음 잠근다
     clearAllSelected();
     closeSlash();
