@@ -7,6 +7,7 @@
  *   Note     = { id, title, notebookId(null=노트북 없음), tags[], pinned, journalDate(옛 일기에서 온 노트면 그 날짜|null),
  *               upnoteId(연결된 업노트 노트 id|null), upnoteSentAt(업노트로 보낸 시각|null),
  *               blocks[], createdAt, updatedAt }
+ *   휴지통에 넣은 노트에는 deletedAt(넣은 시각)이 있다. 목록·검색·태그·양식에는 나오지 않는다.
  * 노트 본문 블록은 JournalCore.createBlock으로 만든다(이름은 예전 일기 기능에서 왔다).
  * id를 열쇠로 둔 객체라 동기화(SyncCore)에서 항목 하나씩(note:<id>, notebook:<id>) 주고받는다.
  */
@@ -27,6 +28,12 @@
   const FILTER_ALL = 'all';
   const FILTER_PINNED = 'pinned';
   const FILTER_NONE = 'none';
+  const FILTER_TRASH = 'trash';
+  const SORTS = Object.freeze([
+    { key: 'updated', label: '최근에 고친 순' },
+    { key: 'created', label: '최근에 만든 순' },
+    { key: 'title', label: '제목순' },
+  ]);
 
   function emptyStore() {
     return { version: VERSION, notebooks: {}, notes: {} };
@@ -35,6 +42,9 @@
   const time = (value) => (Number.isFinite(value) ? value : 0);
   const cleanTitle = (value) => Core.normalizeTitle(value, MAX_TITLE);
   const cleanName = (value) => Core.normalizeTitle(value, MAX_NOTEBOOK_NAME);
+
+  /** 휴지통에 없는 노트들 */
+  const live = (store) => Object.values(store.notes).filter((n) => !n.deletedAt);
 
   // ---------------------------------------------------------------- 정리(읽을 때)
 
@@ -72,6 +82,7 @@
       createdAt: time(value.createdAt),
       updatedAt: time(value.updatedAt),
       ...(value.template === true ? { template: true } : {}), // 새 노트의 양식으로 쓰는 노트
+      ...(Number.isFinite(value.deletedAt) && value.deletedAt > 0 ? { deletedAt: value.deletedAt } : {}), // 휴지통
       ...(value.locked === true ? { locked: true } : {}), // 잠근 노트에만 있는 칸(없는 노트의 동기화 해시를 바꾸지 않게)
     };
   }
@@ -262,7 +273,91 @@
     return { ...store, notes: { ...store.notes, [id]: next } };
   }
 
-  /** 노트를 지운다. 잠긴 노트는 지우지 않는다. */
+  /** 휴지통에 넣는다. 잠긴 노트는 넣지 않는다. */
+  function trashNote(store, id, now = Date.now()) {
+    const note = store.notes[id];
+    if (!note || note.locked || note.deletedAt) return store;
+    return { ...store, notes: { ...store.notes, [id]: { ...note, deletedAt: now } } };
+  }
+
+  /** 휴지통에서 되살린다. */
+  function restoreNote(store, id) {
+    if (!store.notes[id] || !store.notes[id].deletedAt) return store;
+    const { deletedAt: _drop, ...note } = store.notes[id];
+    return { ...store, notes: { ...store.notes, [id]: note } };
+  }
+
+  /** 휴지통을 비운다(되돌릴 수 없음). */
+  function emptyTrash(store) {
+    const notes = Object.fromEntries(Object.entries(store.notes).filter(([, n]) => !n.deletedAt));
+    return { ...store, notes };
+  }
+
+  /** 사본을 만든다. 할 일 연결 · 고정 · 잠금 · 업노트 연결은 빼고 체크는 남긴다. @returns {{store, note}|null} */
+  function duplicateNote(store, id, options = {}) {
+    const note = store.notes[id];
+    if (!note) return null;
+    return createNote(store, {
+      ...options,
+      title: displayTitle(note) + ' (사본)',
+      notebookId: note.notebookId,
+      tags: note.tags,
+      blocks: note.blocks.map((b) => J.createBlock(J.kindOf(b), b.text, { checked: b.checked, inside: b.inside })),
+    });
+  }
+
+  // ---------------------------------------------------------------- 노트 링크([[제목]])
+
+  const titleKey = (title) => cleanTitle(title).normalize('NFC').toLowerCase();
+
+  /** 제목이 같은 노트(여럿이면 최근에 고친 것). 없으면 null. */
+  function findByTitle(store, title) {
+    const key = titleKey(title);
+    if (!key) return null;
+    return live(store).filter((n) => titleKey(n.title) === key).sort((a, b) => b.updatedAt - a.updatedAt)[0] || null;
+  }
+
+  /** 이 노트로 링크를 건 다른 노트들(최근에 고친 순) */
+  function backlinks(store, id) {
+    const note = store.notes[id];
+    if (!note || !titleKey(note.title)) return [];
+    return live(store)
+      .filter((n) => n.id !== id && J.linkTitles(n.blocks).some((t) => titleKey(t) === titleKey(note.title) && findByTitle(store, t).id === id))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  /**
+   * 노트 id의 제목이 before에서 바뀌었을 때, 다른 노트의 링크도 새 제목으로 고친다(고친 시각은 그대로).
+   * before 제목의 다른 노트가 남아 있으면 그 노트로 가는 링크로 보고 두고, 새 제목이 비었으면 두지 않고 끝낸다.
+   * @returns {{store, changed: number}}
+   */
+  function renameLinks(store, id, before) {
+    const note = store.notes[id];
+    const key = titleKey(before);
+    if (!note || !key || !note.title || titleKey(note.title) === key || findByTitle(store, before)) return { store, changed: 0 };
+    const notes = { ...store.notes };
+    let changed = 0;
+    for (const other of Object.values(store.notes)) {
+      if (other.id === id || !J.linkTitles(other.blocks).some((t) => titleKey(t) === key)) continue;
+      changed += 1;
+      notes[other.id] = {
+        ...other,
+        blocks: other.blocks.map((b) => (b.code ? b : { ...b, text: J.replaceLinks(b.text, (t) => (titleKey(t) === key ? note.title : null)) })),
+      };
+    }
+    return changed ? { store: { ...store, notes }, changed } : { store, changed };
+  }
+
+  /** '[[' 뒤에 적은 글로 고를 노트들(제목이 그 글로 시작하는 것 먼저) */
+  function suggestLinks(store, query, exceptId, max = 8) {
+    const q = titleKey(query);
+    return live(store)
+      .filter((n) => n.id !== exceptId && n.title && titleKey(n.title).includes(q))
+      .sort((a, b) => Number(titleKey(b.title).startsWith(q)) - Number(titleKey(a.title).startsWith(q)) || b.updatedAt - a.updatedAt)
+      .slice(0, max);
+  }
+
+  /** 노트를 지운다(되돌릴 수 없음). 잠긴 노트는 지우지 않는다. */
   function deleteNote(store, id) {
     if (!store.notes[id] || store.notes[id].locked) return store;
     const notes = { ...store.notes };
@@ -278,14 +373,14 @@
   function summary(note, max = 60) {
     const block = note.blocks.find((b) => b.type !== 'divider' && b.text.trim() !== '');
     if (!block) return '';
-    const line = block.text.trim().split('\n')[0];
+    const line = J.displayText(block).trim().split('\n')[0];
     const chars = Array.from(line);
     return chars.length > max ? chars.slice(0, max).join('') + '…' : line;
   }
 
   /** 검색 대상 글: 제목 · 본문 · #태그 · 노트북 이름 */
   function haystack(store, note) {
-    return [note.title, ...note.blocks.map((b) => b.text), ...note.tags.map((t) => '#' + t), notebookPath(store, note.notebookId)]
+    return [note.title, ...note.blocks.map(J.displayText), ...note.tags.map((t) => '#' + t), notebookPath(store, note.notebookId)]
       .join('\n')
       .normalize('NFC')
       .toLowerCase();
@@ -293,6 +388,7 @@
 
   /** filter(전체·고정·노트북 없음·노트북 id)에 드는지. 노트북을 고르면 하위 노트북의 노트도 함께. */
   function inFilter(store, note, filter) {
+    if (filter === FILTER_TRASH) return true;
     if (!filter || filter === FILTER_ALL) return true;
     if (filter === FILTER_PINNED) return note.pinned;
     if (filter === FILTER_NONE) return !note.notebookId;
@@ -301,23 +397,29 @@
 
   /**
    * 목록에 보일 노트: 필터 · 태그 · 검색어(띄어 쓴 키워드는 모두 들어 있어야 함)를 적용하고
-   * 고정한 노트를 위로, 그다음 최근에 고친 순서로.
+   * 고정한 노트를 위로, 그다음 sort(SORTS의 key) 순서로. 휴지통은 최근에 넣은 순서로.
    */
-  function listNotes(store, { filter = FILTER_ALL, tag = '', query = '' } = {}) {
+  function listNotes(store, { filter = FILTER_ALL, tag = '', query = '', sort = 'updated' } = {}) {
     const terms = Core.parseQuery(query);
     const tagKey = tag ? tag.toLowerCase() : '';
-    return Object.values(store.notes)
+    const trash = filter === FILTER_TRASH;
+    const order = {
+      created: (a, b) => b.createdAt - a.createdAt,
+      title: (a, b) => displayTitle(a).localeCompare(displayTitle(b), 'ko', { numeric: true }),
+    }[sort] || (() => 0);
+    return (trash ? Object.values(store.notes).filter((n) => n.deletedAt) : live(store))
       .filter((note) => inFilter(store, note, filter))
       .filter((note) => !tagKey || note.tags.some((t) => t.toLowerCase() === tagKey))
       .filter((note) => !terms.length || terms.every((term) => haystack(store, note).includes(term)))
-      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt || a.createdAt - b.createdAt);
+      .sort((a, b) => (trash ? b.deletedAt - a.deletedAt : Number(b.pinned) - Number(a.pinned)) || order(a, b) || b.updatedAt - a.updatedAt || a.createdAt - b.createdAt);
   }
 
   /** 필터별 노트 수: { all, pinned, none, [notebookId]: 하위 포함 수 } */
   function counts(store) {
     const out = { [FILTER_ALL]: 0, [FILTER_PINNED]: 0, [FILTER_NONE]: 0 };
     const direct = {};
-    for (const note of Object.values(store.notes)) {
+    out[FILTER_TRASH] = Object.values(store.notes).filter((n) => n.deletedAt).length;
+    for (const note of live(store)) {
       out[FILTER_ALL] += 1;
       if (note.pinned) out[FILTER_PINNED] += 1;
       if (!note.notebookId) out[FILTER_NONE] += 1;
@@ -332,7 +434,7 @@
   /** 쓰인 태그와 노트 수(많이 쓴 순, 같으면 이름순). */
   function allTags(store) {
     const map = new Map();
-    for (const note of Object.values(store.notes)) {
+    for (const note of live(store)) {
       for (const tag of note.tags) {
         const key = tag.toLowerCase();
         const item = map.get(key) || { tag, count: 0 };
@@ -388,7 +490,7 @@
   function templateList(store) {
     return {
       basic: TEMPLATES.map((t) => ({ key: 'basic:' + t.id, name: t.name })),
-      mine: Object.values(store.notes)
+      mine: live(store)
         .filter((n) => n.template)
         .map((n) => ({ key: 'note:' + n.id, name: displayTitle(n) }))
         .sort((a, b) => a.name.localeCompare(b.name, 'ko')),
@@ -462,13 +564,13 @@
    */
   function searchNotes(store, terms) {
     if (!terms.length) return [];
-    return Object.values(store.notes)
+    return live(store)
       .filter((note) => terms.every((term) => haystack(store, note).includes(term)))
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .map((note) => ({
         note,
         blocks: note.blocks.filter((b) => {
-          const text = b.text.normalize('NFC').toLowerCase();
+          const text = J.displayText(b).normalize('NFC').toLowerCase();
           return text && terms.some((t) => text.includes(t));
         }),
       }));
@@ -480,6 +582,12 @@
     return body ? `${displayTitle(note)}\n\n${body}` : displayTitle(note);
   }
 
+  /** 마크다운 파일 내용: # 제목 + 본문 + #태그 */
+  function noteToMarkdown(note) {
+    const tags = note.tags.map((t) => '#' + t).join(' ');
+    return ['# ' + displayTitle(note), J.blocksToMarkdown(note.blocks).trim(), tags].filter(Boolean).join('\n\n') + '\n';
+  }
+
   global.NotesCore = Object.freeze({
     VERSION,
     MAX_TITLE,
@@ -488,6 +596,8 @@
     FILTER_ALL,
     FILTER_PINNED,
     FILTER_NONE,
+    FILTER_TRASH,
+    SORTS,
     emptyStore,
     sanitizeStore,
     loadStore,
@@ -501,6 +611,15 @@
     createNote,
     updateNote,
     deleteNote,
+    trashNote,
+    restoreNote,
+    emptyTrash,
+    duplicateNote,
+    findByTitle,
+    backlinks,
+    renameLinks,
+    suggestLinks,
+    noteToMarkdown,
     displayTitle,
     summary,
     listNotes,

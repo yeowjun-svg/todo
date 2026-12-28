@@ -7,14 +7,14 @@
   <meta name="description" content="간단하고 빠른 할 일 관리 앱">
   <title>할 일</title>
   <!-- 앱 버전: scripts/bump-version.sh로만 바꾼다(아래 ?v= 값·화면 표시와 함께 바뀜) -->
-  <meta name="app-version" content="2026.12.24.1451">
+  <meta name="app-version" content="2026.12.28.1657">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230062ff'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <!-- 글꼴: Inter(본문)·Mona Sans(제목) + 한글용 Pretendard. 오프라인이면 시스템 글꼴로 대체된다. -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Mona+Sans:wght@500;600;700&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-  <link rel="stylesheet" href="css/style.css?v=2026.12.24.1451">
+  <link rel="stylesheet" href="css/style.css?v=2026.12.28.1657">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -362,21 +362,49 @@
               <p id="nt-home-text">노트를 고르거나 새로 만들어 보세요.</p>
             </div>
 
-            <!-- 전체 선택 · 복사 -->
+            <!-- 휴지통에 있는 노트 -->
+            <div class="nt-trashed" id="nt-trashed" hidden>
+              <span>🗑 휴지통에 있는 노트예요. 고치려면 먼저 되살려 주세요.</span>
+              <button class="btn-small" id="nt-restore" type="button">되살리기</button>
+              <button class="text-btn danger" id="nt-purge" type="button">완전히 삭제</button>
+            </div>
+
+            <!-- 전체 선택 · 복사 · 더 보기 -->
             <div class="jr-page-tools" id="jr-page-tools" hidden>
               <span class="jr-select-hint" id="jr-select-hint" hidden>전체 선택됨 · <kbd>Ctrl</kbd>+<kbd>C</kbd>로 복사, <kbd>Esc</kbd>로 해제</span>
               <button class="btn-tool" id="jr-select-all" type="button" title="Ctrl+A를 두 번 눌러도 돼요">전체 선택</button>
               <button class="btn-tool" id="jr-copy" type="button" title="이 페이지 내용을 복사해요">복사</button>
+              <button class="btn-tool" id="nt-focus" type="button" aria-pressed="false" title="노트만 크게 보기 (Esc로 나가기)">집중 보기</button>
+              <details class="nt-more" id="nt-more">
+                <summary class="btn-tool">더 보기 ▾</summary>
+                <div class="nt-more-list">
+                  <button type="button" data-action="history">이전 버전 보기</button>
+                  <button type="button" data-action="duplicate">사본 만들기</button>
+                  <button type="button" data-action="link">이 노트의 링크 복사</button>
+                  <button type="button" data-action="markdown">마크다운 파일로 저장</button>
+                  <button type="button" data-action="print">인쇄 · PDF로 저장</button>
+                </div>
+              </details>
             </div>
+
+            <details class="nt-toc" id="nt-toc" hidden>
+              <summary>목차</summary>
+              <ul id="nt-toc-list"></ul>
+            </details>
 
             <div class="jr-blocks" id="jr-blocks" hidden></div>
 
+            <section class="nt-backlinks" id="nt-backlinks" aria-labelledby="nt-backlinks-title" hidden>
+              <h3 class="jr-side-title" id="nt-backlinks-title"></h3>
+              <ul id="nt-backlinks-list"></ul>
+            </section>
+
             <div class="jr-page-foot" id="jr-page-foot" hidden>
               <p class="jr-help">
-                <kbd>/</kbd> 블록 메뉴 · <code>#</code> 제목 · <code>-</code> 목록 · <code>[]</code> 할 일 · <code>&gt;</code> 인용 ·
+                <kbd>/</kbd> 블록 메뉴 · <code>[[</code> 노트 링크 · 글자를 선택하면 굵게·형광펜 · <code>#</code> 제목 · <code>-</code> 목록 · <code>[]</code> 할 일 · <code>&gt;</code> 인용 ·
                 <kbd>Shift</kbd>+<kbd>Enter</kbd> 줄바꿈 · <kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd> 블록 옮기기
               </p>
-              <button class="text-btn danger" id="jr-delete" type="button">이 노트 삭제</button>
+              <button class="text-btn danger" id="jr-delete" type="button">휴지통으로</button>
             </div>
           </article>
         </div>
@@ -395,7 +423,12 @@
               </label>
               <p class="nt-new-where" id="nt-new-where"></p>
             </form>
-            <h3 class="jr-side-title" id="nt-list-title">노트</h3>
+            <div class="nt-list-head">
+              <h3 class="jr-side-title" id="nt-list-title">노트</h3>
+              <label class="visually-hidden" for="nt-sort">노트 정렬</label>
+              <select class="nt-sort" id="nt-sort"></select>
+              <button class="text-btn danger" id="nt-empty-trash" type="button" hidden>휴지통 비우기</button>
+            </div>
             <ul class="nt-list" id="nt-list"></ul>
             <p class="jr-recent-empty" id="nt-list-empty" hidden>노트가 없어요.</p>
           </section>
@@ -434,6 +467,16 @@
             <p class="jr-recent-empty" id="nt-tag-empty">태그를 단 노트가 없어요.</p>
           </section>
         </aside>
+      </div>
+
+      <!-- 글자를 선택하면 뜨는 서식 막대 -->
+      <div class="nt-format" id="nt-format" role="toolbar" aria-label="글자 서식" hidden>
+        <button type="button" data-mark="bold" title="굵게 (Ctrl+B)" aria-label="굵게"><b>가</b></button>
+        <button type="button" data-mark="italic" title="기울임 (Ctrl+I)" aria-label="기울임"><i>가</i></button>
+        <button type="button" data-mark="strike" title="취소선 (Ctrl+Shift+X)" aria-label="취소선"><s>가</s></button>
+        <button type="button" data-mark="mark" title="형광펜 (Ctrl+Shift+H)" aria-label="형광펜"><mark>가</mark></button>
+        <button type="button" data-mark="code" title="코드 (Ctrl+E)" aria-label="코드"><code>&lt;/&gt;</code></button>
+        <button type="button" data-mark="link" title="이 이름의 노트로 링크 (Ctrl+K)" aria-label="노트 링크">🔗</button>
       </div>
 
       <!-- '/' 메뉴와 블록 메뉴 -->
@@ -475,7 +518,7 @@
 
     <p class="hint hint-pointer">더블클릭으로 수정 · 좌우로 끌어서 완료/미루기·삭제 · 위아래로 끌어서 순서 변경 (<kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd>)</p>
     <p class="hint hint-touch">오른쪽으로 밀면 완료 · 왼쪽으로 밀면 미루기·삭제 · 길게 눌러 끌면 순서 변경</p>
-    <p class="app-version">버전 <span id="app-version">2026.12.24.1451</span></p>
+    <p class="app-version">버전 <span id="app-version">2026.12.28.1657</span></p>
   </div>
 
   <!-- 오른쪽: 월 달력(마감일 기준) -->
@@ -536,6 +579,23 @@
       <div class="mt-dialog-actions">
         <button class="text-btn" value="cancel" formnovalidate>취소</button>
         <button class="btn-primary" value="send">할 일에 등록</button>
+      </div>
+    </form>
+  </dialog>
+  <!-- 노트의 이전 버전 -->
+  <dialog class="mt-dialog hv-dialog" id="hv-dialog" aria-labelledby="hv-title">
+    <form method="dialog">
+      <h2 class="mt-dialog-title" id="hv-title">이전 버전</h2>
+      <p class="up-help">이 기기에서 고치기 전의 내용이에요(노트마다 최근 30개, 다른 기기와는 따로).</p>
+      <p class="mt-empty" id="hv-empty" hidden>아직 남은 이전 버전이 없어요. 노트를 고치면 고치기 전 내용이 여기에 남아요.</p>
+      <div class="hv-body" id="hv-body">
+        <label class="visually-hidden" for="hv-list">버전 고르기</label>
+        <select id="hv-list" size="6"></select>
+        <pre class="hv-preview" id="hv-preview" tabindex="0" aria-label="고른 버전의 내용"></pre>
+      </div>
+      <div class="mt-dialog-actions">
+        <button class="text-btn" value="cancel">닫기</button>
+        <button class="btn-primary" value="ok" id="hv-restore">이 버전으로 되돌리기</button>
       </div>
     </form>
   </dialog>
@@ -745,22 +805,23 @@
     </li>
   </template>
 
-  <script src="js/version.js?v=2026.12.24.1451"></script>
-  <script src="js/todo-core.js?v=2026.12.24.1451"></script>
-  <script src="js/docx-template.js?v=2026.12.24.1451"></script>
-  <script src="js/docx-export.js?v=2026.12.24.1451"></script>
-  <script src="js/journal-core.js?v=2026.12.24.1451"></script>
-  <script src="js/notes-core.js?v=2026.12.24.1451"></script>
-  <script src="js/upnote-core.js?v=2026.12.24.1451"></script>
-  <script src="js/work-core.js?v=2026.12.24.1451"></script>
-  <script src="js/app.js?v=2026.12.24.1451"></script>
-  <script src="js/board.js?v=2026.12.24.1451"></script>
-  <script src="js/journal.js?v=2026.12.24.1451"></script>
-  <script src="js/push.js?v=2026.12.24.1451"></script>
-  <script src="js/work.js?v=2026.12.24.1451"></script>
-  <script src="js/sync-config.js?v=2026.12.24.1451"></script>
-  <script src="js/sync-core.js?v=2026.12.24.1451"></script>
-  <script src="js/backup-core.js?v=2026.12.24.1451"></script>
-  <script src="js/sync.js?v=2026.12.24.1451"></script>
+  <script src="js/version.js?v=2026.12.28.1657"></script>
+  <script src="js/todo-core.js?v=2026.12.28.1657"></script>
+  <script src="js/docx-template.js?v=2026.12.28.1657"></script>
+  <script src="js/docx-export.js?v=2026.12.28.1657"></script>
+  <script src="js/journal-core.js?v=2026.12.28.1657"></script>
+  <script src="js/notes-core.js?v=2026.12.28.1657"></script>
+  <script src="js/upnote-core.js?v=2026.12.28.1657"></script>
+  <script src="js/work-core.js?v=2026.12.28.1657"></script>
+  <script src="js/app.js?v=2026.12.28.1657"></script>
+  <script src="js/board.js?v=2026.12.28.1657"></script>
+  <script src="js/note-history.js?v=2026.12.28.1657"></script>
+  <script src="js/journal.js?v=2026.12.28.1657"></script>
+  <script src="js/push.js?v=2026.12.28.1657"></script>
+  <script src="js/work.js?v=2026.12.28.1657"></script>
+  <script src="js/sync-config.js?v=2026.12.28.1657"></script>
+  <script src="js/sync-core.js?v=2026.12.28.1657"></script>
+  <script src="js/backup-core.js?v=2026.12.28.1657"></script>
+  <script src="js/sync.js?v=2026.12.28.1657"></script>
 </body>
 </html>
