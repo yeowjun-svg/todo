@@ -5091,3 +5091,43 @@ body[data-view="board"] .layout {
     background: #fff;
   }
 }
+
+/* ------------------------------------------------------------------ 비밀번호 노트 */
+
+.sc-panel {
+  max-width: 380px;
+  margin: 28px auto 36px;
+  text-align: center;
+}
+
+.sc-title {
+  margin: 0 0 14px;
+  font-weight: 600;
+}
+
+.sc-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 14px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  font-size: 13px;
+}
+
+.sc-bar[hidden],
+#sc-dialog .nt-field[hidden] {
+  display: none;
+}
+
+.sc-bar > span {
+  margin-right: auto;
+}
+
+@media print {
+  .note-print .sc-bar {
+    display: none !important;
+  }
+}

@@ -7,14 +7,14 @@
   <meta name="description" content="간단하고 빠른 할 일 관리 앱">
   <title>할 일</title>
   <!-- 앱 버전: scripts/bump-version.sh로만 바꾼다(아래 ?v= 값·화면 표시와 함께 바뀜) -->
-  <meta name="app-version" content="2026.12.28.1657">
+  <meta name="app-version" content="2026.12.30.0733">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230062ff'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <!-- 글꼴: Inter(본문)·Mona Sans(제목) + 한글용 Pretendard. 오프라인이면 시스템 글꼴로 대체된다. -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Mona+Sans:wght@500;600;700&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-  <link rel="stylesheet" href="css/style.css?v=2026.12.28.1657">
+  <link rel="stylesheet" href="css/style.css?v=2026.12.30.0733">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -312,6 +312,7 @@
                 </label>
                 <button class="btn-tool nt-pin" id="nt-pin" type="button" aria-pressed="false">📌 맨 위에 고정</button>
                 <button class="btn-tool nt-pin" id="nt-lock" type="button" aria-pressed="false" title="잠그면 고치거나 삭제할 수 없어요">🔓 잠금</button>
+                <button class="btn-tool nt-pin" id="sc-set" type="button" title="비밀번호를 넣어야 내용을 볼 수 있어요">🔐 비밀번호 걸기</button>
               </div>
               <p class="nt-template-row"><button class="btn-tool nt-pin" id="nt-template" type="button" aria-pressed="false" title="이 노트의 제목과 항목으로 새 노트를 만들 수 있어요">📄 양식으로 쓰기</button></p>
               <p class="nt-locked" id="nt-locked" hidden>🔒 잠긴 노트예요. 고치거나 삭제하려면 [잠김 · 풀기]를 눌러 주세요.</p>
@@ -367,6 +368,23 @@
               <span>🗑 휴지통에 있는 노트예요. 고치려면 먼저 되살려 주세요.</span>
               <button class="btn-small" id="nt-restore" type="button">되살리기</button>
               <button class="text-btn danger" id="nt-purge" type="button">완전히 삭제</button>
+            </div>
+
+            <!-- 비밀번호 노트: 잠겨 있을 때 · 열었을 때 -->
+            <form class="sc-panel" id="sc-panel" hidden>
+              <p class="sc-title">🔐 비밀번호로 잠근 노트예요</p>
+              <label class="visually-hidden" for="sc-password">노트 비밀번호</label>
+              <div class="nt-inline">
+                <input id="sc-password" type="password" placeholder="노트 비밀번호" autocomplete="off" enterkeyhint="go">
+                <button class="btn-primary btn-compact" id="sc-open" type="submit">열기</button>
+              </div>
+              <p class="nt-error" id="sc-error" role="alert"></p>
+            </form>
+            <div class="sc-bar" id="sc-bar" hidden>
+              <span>🔐 비밀번호 노트 · 5분 동안 쓰지 않으면 다시 잠겨요</span>
+              <button class="btn-small" id="sc-lock" type="button">지금 잠그기</button>
+              <button class="text-btn" id="sc-change" type="button">비밀번호 바꾸기</button>
+              <button class="text-btn" id="sc-remove" type="button">비밀번호 없애기</button>
             </div>
 
             <!-- 전체 선택 · 복사 · 더 보기 -->
@@ -518,7 +536,7 @@
 
     <p class="hint hint-pointer">더블클릭으로 수정 · 좌우로 끌어서 완료/미루기·삭제 · 위아래로 끌어서 순서 변경 (<kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd>)</p>
     <p class="hint hint-touch">오른쪽으로 밀면 완료 · 왼쪽으로 밀면 미루기·삭제 · 길게 눌러 끌면 순서 변경</p>
-    <p class="app-version">버전 <span id="app-version">2026.12.28.1657</span></p>
+    <p class="app-version">버전 <span id="app-version">2026.12.30.0733</span></p>
   </div>
 
   <!-- 오른쪽: 월 달력(마감일 기준) -->
@@ -579,6 +597,24 @@
       <div class="mt-dialog-actions">
         <button class="text-btn" value="cancel" formnovalidate>취소</button>
         <button class="btn-primary" value="send">할 일에 등록</button>
+      </div>
+    </form>
+  </dialog>
+  <!-- 노트 비밀번호: 걸기 · 바꾸기 -->
+  <dialog class="mt-dialog" id="sc-dialog" aria-labelledby="sc-dialog-title">
+    <form id="sc-form">
+      <h2 class="mt-dialog-title" id="sc-dialog-title"></h2>
+      <p class="up-help" id="sc-dialog-help"></p>
+      <div class="up-fields">
+        <label class="nt-field" id="sc-old-field"><span>지금 비밀번호</span><input id="sc-old" type="password" autocomplete="off"></label>
+        <label class="nt-field" id="sc-new-field"><span>새 비밀번호</span><input id="sc-new" type="password" autocomplete="off"></label>
+        <label class="nt-field" id="sc-again-field"><span>한 번 더</span><input id="sc-again" type="password" autocomplete="off"></label>
+      </div>
+      <p class="up-warn" id="sc-warn"><b>비밀번호를 잊으면 내용을 되살릴 방법이 없어요.</b> 꼭 기억할 수 있는 것으로 정하거나 따로 적어 두세요.</p>
+      <p class="nt-error" id="sc-dialog-error" role="alert"></p>
+      <div class="mt-dialog-actions">
+        <button class="text-btn" type="button" id="sc-cancel">취소</button>
+        <button class="btn-primary" type="submit" id="sc-ok">잠그기</button>
       </div>
     </form>
   </dialog>
@@ -805,23 +841,24 @@
     </li>
   </template>
 
-  <script src="js/version.js?v=2026.12.28.1657"></script>
-  <script src="js/todo-core.js?v=2026.12.28.1657"></script>
-  <script src="js/docx-template.js?v=2026.12.28.1657"></script>
-  <script src="js/docx-export.js?v=2026.12.28.1657"></script>
-  <script src="js/journal-core.js?v=2026.12.28.1657"></script>
-  <script src="js/notes-core.js?v=2026.12.28.1657"></script>
-  <script src="js/upnote-core.js?v=2026.12.28.1657"></script>
-  <script src="js/work-core.js?v=2026.12.28.1657"></script>
-  <script src="js/app.js?v=2026.12.28.1657"></script>
-  <script src="js/board.js?v=2026.12.28.1657"></script>
-  <script src="js/note-history.js?v=2026.12.28.1657"></script>
-  <script src="js/journal.js?v=2026.12.28.1657"></script>
-  <script src="js/push.js?v=2026.12.28.1657"></script>
-  <script src="js/work.js?v=2026.12.28.1657"></script>
-  <script src="js/sync-config.js?v=2026.12.28.1657"></script>
-  <script src="js/sync-core.js?v=2026.12.28.1657"></script>
-  <script src="js/backup-core.js?v=2026.12.28.1657"></script>
-  <script src="js/sync.js?v=2026.12.28.1657"></script>
+  <script src="js/version.js?v=2026.12.30.0733"></script>
+  <script src="js/todo-core.js?v=2026.12.30.0733"></script>
+  <script src="js/docx-template.js?v=2026.12.30.0733"></script>
+  <script src="js/docx-export.js?v=2026.12.30.0733"></script>
+  <script src="js/journal-core.js?v=2026.12.30.0733"></script>
+  <script src="js/notes-core.js?v=2026.12.30.0733"></script>
+  <script src="js/upnote-core.js?v=2026.12.30.0733"></script>
+  <script src="js/work-core.js?v=2026.12.30.0733"></script>
+  <script src="js/app.js?v=2026.12.30.0733"></script>
+  <script src="js/board.js?v=2026.12.30.0733"></script>
+  <script src="js/secret-core.js?v=2026.12.30.0733"></script>
+  <script src="js/note-history.js?v=2026.12.30.0733"></script>
+  <script src="js/journal.js?v=2026.12.30.0733"></script>
+  <script src="js/push.js?v=2026.12.30.0733"></script>
+  <script src="js/work.js?v=2026.12.30.0733"></script>
+  <script src="js/sync-config.js?v=2026.12.30.0733"></script>
+  <script src="js/sync-core.js?v=2026.12.30.0733"></script>
+  <script src="js/backup-core.js?v=2026.12.30.0733"></script>
+  <script src="js/sync.js?v=2026.12.30.0733"></script>
 </body>
 </html>

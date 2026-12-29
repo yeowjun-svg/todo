@@ -43,6 +43,12 @@
   const cleanTitle = (value) => Core.normalizeTitle(value, MAX_TITLE);
   const cleanName = (value) => Core.normalizeTitle(value, MAX_NOTEBOOK_NAME);
 
+  /** 비밀번호 노트의 첫 블록 머리글(암호화는 SecretCore). 예전 버전 앱에서는 이 글이 그대로 보인다. */
+  const SECRET_HEAD = '🔐 비밀번호로 잠근 노트예요. 이 글을 고치지 말고 앱을 새로 고쳐 주세요. SECRET1|';
+
+  /** 본문이 암호문인 노트인지 */
+  const isSecret = (note) => Boolean(note.blocks[0] && note.blocks[0].text.startsWith(SECRET_HEAD));
+
   /** 휴지통에 없는 노트들 */
   const live = (store) => Object.values(store.notes).filter((n) => !n.deletedAt);
 
@@ -357,6 +363,13 @@
       .slice(0, max);
   }
 
+  /** 본문을 통째로 바꾼다(암호화 · 비밀번호 바꾸기용). 잠긴 노트도 바꾸고, now를 주지 않으면 고친 시각은 그대로 둔다. */
+  function setBlocks(store, id, blocks, now = null) {
+    const note = store.notes[id];
+    if (!note) return store;
+    return { ...store, notes: { ...store.notes, [id]: { ...note, blocks: J.sanitizeBlocks(blocks), updatedAt: now || note.updatedAt } } };
+  }
+
   /** 노트를 지운다(되돌릴 수 없음). 잠긴 노트는 지우지 않는다. */
   function deleteNote(store, id) {
     if (!store.notes[id] || store.notes[id].locked) return store;
@@ -371,6 +384,7 @@
 
   /** 본문 첫 줄 요약(빈 줄은 건너뜀). */
   function summary(note, max = 60) {
+    if (isSecret(note)) return '비밀번호로 잠근 노트';
     const block = note.blocks.find((b) => b.type !== 'divider' && b.text.trim() !== '');
     if (!block) return '';
     const line = J.displayText(block).trim().split('\n')[0];
@@ -378,9 +392,9 @@
     return chars.length > max ? chars.slice(0, max).join('') + '…' : line;
   }
 
-  /** 검색 대상 글: 제목 · 본문 · #태그 · 노트북 이름 */
+  /** 검색 대상 글: 제목 · 본문 · #태그 · 노트북 이름(비밀번호 노트의 본문은 빼고) */
   function haystack(store, note) {
-    return [note.title, ...note.blocks.map(J.displayText), ...note.tags.map((t) => '#' + t), notebookPath(store, note.notebookId)]
+    return [note.title, ...(isSecret(note) ? [] : note.blocks.map(J.displayText)), ...note.tags.map((t) => '#' + t), notebookPath(store, note.notebookId)]
       .join('\n')
       .normalize('NFC')
       .toLowerCase();
@@ -491,7 +505,7 @@
     return {
       basic: TEMPLATES.map((t) => ({ key: 'basic:' + t.id, name: t.name })),
       mine: live(store)
-        .filter((n) => n.template)
+        .filter((n) => n.template && !isSecret(n))
         .map((n) => ({ key: 'note:' + n.id, name: displayTitle(n) }))
         .sort((a, b) => a.name.localeCompare(b.name, 'ko')),
     };
@@ -569,7 +583,7 @@
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .map((note) => ({
         note,
-        blocks: note.blocks.filter((b) => {
+        blocks: (isSecret(note) ? [] : note.blocks).filter((b) => {
           const text = J.displayText(b).normalize('NFC').toLowerCase();
           return text && terms.some((t) => text.includes(t));
         }),
@@ -598,6 +612,9 @@
     FILTER_NONE,
     FILTER_TRASH,
     SORTS,
+    SECRET_HEAD,
+    isSecret,
+    setBlocks,
     emptyStore,
     sanitizeStore,
     loadStore,

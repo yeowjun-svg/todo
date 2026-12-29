@@ -19,6 +19,7 @@
   const Core = window.TodoCore;
   const App = window.TodoApp;
   const History = window.NoteHistory;
+  const S = window.SecretCore;
 
   const OLD_JOURNAL_KEY = 'todo-app/journal/v1'; // 예전 일기(읽기만 한다)
   const OLD_JOURNAL_MOVED_KEY = 'todo-app/journal-moved/v1'; // 노트로 옮겼으면 '1' — 이 기기에만
@@ -118,6 +119,29 @@
     oldStatus: byId('nt-old-status'),
     slash: byId('jr-slash'),
     blockMenu: byId('jr-block-menu'),
+    scSet: byId('sc-set'),
+    scPanel: byId('sc-panel'),
+    scPassword: byId('sc-password'),
+    scOpen: byId('sc-open'),
+    scError: byId('sc-error'),
+    scBar: byId('sc-bar'),
+    scLock: byId('sc-lock'),
+    scChange: byId('sc-change'),
+    scRemove: byId('sc-remove'),
+    scDialog: byId('sc-dialog'),
+    scForm: byId('sc-form'),
+    scDialogTitle: byId('sc-dialog-title'),
+    scDialogHelp: byId('sc-dialog-help'),
+    scOldField: byId('sc-old-field'),
+    scOld: byId('sc-old'),
+    scNewField: byId('sc-new-field'),
+    scNew: byId('sc-new'),
+    scAgainField: byId('sc-again-field'),
+    scAgain: byId('sc-again'),
+    scWarn: byId('sc-warn'),
+    scDialogError: byId('sc-dialog-error'),
+    scCancel: byId('sc-cancel'),
+    scOk: byId('sc-ok'),
     trashed: byId('nt-trashed'),
     restore: byId('nt-restore'),
     purge: byId('nt-purge'),
@@ -183,6 +207,12 @@
   let date = null; // NOTES_HOME · 'note:<id>'. 다른 화면이면 null
   let blocks = null; // 열린 페이지의 블록(편집용 사본). 열린 노트가 없으면 null
   let saveTimer = null;
+  // 비밀번호 노트: notes에는 언제나 암호문만 있고, 연 내용은 blocks에만 있다
+  const RELOCK_MS = 5 * 60 * 1000;
+  let session = null; // { password, locks, used } — 비밀번호를 맞게 넣은 동안만(메모리에만)
+  let secretLock = null; // 지금 연 비밀번호 노트의 자물쇠. 비밀번호 노트가 아니거나 잠겨 있으면 null
+  let sealing = Promise.resolve(); // 암호화해 저장하는 일(순서대로)
+  let sealingCount = 0;
   let results = null; // { kind: 'search'|'tag', ... } 검색 결과·태그 모아 보기를 보여 주는 중
   let searchTimer = null;
   let slash = null; // { id, start, items, index } '/' 메뉴
@@ -252,6 +282,7 @@
         setFocusMode(false);
         date = null;
         blocks = null;
+        secretLock = null;
       }
       return;
     }
@@ -271,9 +302,18 @@
     els.upLinkForm.hidden = true;
     els.more.open = false;
     hideFormat();
+    if (target !== date && date !== null) setStatus('');
     date = target;
+    secretLock = null;
+    els.scPassword.value = '';
+    els.scError.textContent = '';
     const note = openNote();
-    if (note) {
+    if (note && N.isSecret(note)) {
+      blocks = null;
+      els.ntTitle.value = note.title;
+      els.ntTags.value = note.tags.join(', ');
+      if (session) unlockOpen(session.password, { quiet: true });
+    } else if (note) {
       blocks = structuredClone(note.blocks);
       els.ntTitle.value = note.title; // 제목 칸에 커서가 남아 있어도 새로 연 노트의 것으로
       els.ntTags.value = note.tags.join(', ');
@@ -307,13 +347,52 @@
     clearTimeout(saveTimer);
     saveTimer = null;
     if (!blocks || !isNote(date)) return;
+    if (secretLock) {
+      persistSecret();
+      return;
+    }
     const now = Date.now();
     const before = openNote();
     notes = N.updateNote(notes, noteIdOf(date), { blocks }, now);
-    if (openNote() !== before) History.record(before);
+    if (openNote() !== before) keepVersion(before);
     setStatus(saveNotes() ? '저장됨 · ' + timeFormat.format(new Date(now)) : '저장 실패');
     renderPage();
     renderNotesSide();
+  }
+
+  /** 고치기 전 내용을 이전 버전으로 남긴다. 비밀번호 노트는 남기지 않는다. */
+  function keepVersion(note, options) {
+    return note && !N.isSecret(note) ? History.record(note, options) : Promise.resolve();
+  }
+
+  /** 연 비밀번호 노트를 암호화해 저장한다. 고친 내용이 암호화 없이 저장소에 들어가는 일은 없다. */
+  function persistSecret() {
+    const id = noteIdOf(date);
+    if (isLocked()) return;
+    const lock = secretLock;
+    const copy = structuredClone(blocks);
+    sealingCount += 1;
+    setStatus('저장 중…');
+    sealing = sealing.then(async () => {
+      let ok = false;
+      try {
+        const sealed = await S.seal(copy, lock);
+        const note = notes.notes[id];
+        if (note && N.isSecret(note)) {
+          const now = Date.now();
+          notes = N.setBlocks(notes, id, sealed, now);
+          ok = saveNotes();
+          if (date !== null) renderNotesSide();
+        } else ok = true; // 그 사이 지워졌다
+      } catch {
+        ok = false;
+      }
+      sealingCount -= 1;
+      if (noteIdOf(date) === id) {
+        setStatus(ok ? '암호화해 저장됨 · ' + timeFormat.format(new Date()) : '저장하지 못했어요. 내용을 복사해 두세요.');
+        renderPage();
+      }
+    });
   }
 
   function scheduleSave() {
@@ -549,6 +628,140 @@
     if (blocks[i]) focusBlock(blocks[i].id, offset);
   }
 
+  // ---------------------------------------------------------------- 비밀번호 노트
+
+  /** 열린 비밀번호 노트를 password로 연다. 맞으면 true. */
+  async function unlockOpen(password, { quiet = false } = {}) {
+    const target = date;
+    await sealing; // 방금 고친 내용이 저장된 다음에 읽는다
+    const note = openNote();
+    if (date !== target || !note || !N.isSecret(note)) return false;
+    const locks = session && session.password === password ? session.locks : new Map();
+    const opened = await S.unseal(note.blocks, password, locks);
+    if (date !== target) return false;
+    if (!opened) {
+      if (!quiet) els.scError.textContent = '비밀번호가 맞지 않아요.';
+      return false;
+    }
+    session = { password, locks, used: Date.now() };
+    secretLock = opened.lock;
+    blocks = opened.blocks;
+    els.scPassword.value = '';
+    els.scError.textContent = '';
+    renderBlocks();
+    return true;
+  }
+
+  /** 비밀번호를 잊고(메모리에서 지우고) 열려 있던 비밀번호 노트를 닫는다. */
+  function lockSecrets() {
+    if (!session) return;
+    const showing = Boolean(secretLock);
+    flush(); // 고치던 내용은 지금의 자물쇠로 암호화해 저장한다
+    session = null;
+    if (!showing) return;
+    for (const dialog of [els.tdDialog, els.upDialog, els.dialog]) if (dialog.open) dialog.close();
+    if (results) return void ((blocks = null), (secretLock = null), renderBlocks());
+    open(date);
+  }
+
+  function checkRelock() {
+    if (session && Date.now() - session.used >= RELOCK_MS) lockSecrets();
+  }
+
+  let scMode = null; // 'set' 처음 정하기 · 'use' 이미 쓰는 비밀번호로 잠그기 · 'change' 바꾸기
+
+  const secretNotes = () => Object.values(notes.notes).filter(N.isSecret);
+
+  function openSecretDialog(change) {
+    if (!S.available()) {
+      setStatus('이 브라우저에서는 비밀번호를 걸 수 없어요');
+      return;
+    }
+    flush();
+    const count = secretNotes().length;
+    scMode = change ? 'change' : count ? 'use' : 'set';
+    els.scDialogTitle.textContent = change ? '노트 비밀번호 바꾸기' : '이 노트에 비밀번호 걸기';
+    els.scDialogHelp.textContent = {
+      set: `모든 비밀번호 노트에 함께 쓸 비밀번호를 정해 주세요(${S.MIN_PASSWORD}자 이상). 본문은 암호화되고, 제목과 태그는 그대로 보여요.`,
+      use: '다른 비밀번호 노트에 쓰고 있는 비밀번호를 넣어 주세요. 본문은 암호화되고, 제목과 태그는 그대로 보여요.',
+      change: `비밀번호 노트 ${count}건의 비밀번호를 함께 바꿔요(${S.MIN_PASSWORD}자 이상).`,
+    }[scMode];
+    els.scOldField.hidden = scMode === 'set';
+    els.scNewField.hidden = scMode === 'use';
+    els.scAgainField.hidden = scMode === 'use';
+    els.scWarn.hidden = scMode === 'use';
+    els.scOk.textContent = change ? '바꾸기' : '잠그기';
+    for (const input of [els.scOld, els.scNew, els.scAgain]) input.value = '';
+    els.scDialogError.textContent = '';
+    els.scDialog.showModal();
+    (scMode === 'set' ? els.scNew : els.scOld).focus();
+  }
+
+  /** 창의 [잠그기] · [바꾸기]. 문제가 있으면 보여 줄 글을 돌려준다. */
+  async function submitSecret() {
+    const old = els.scOld.value;
+    const next = els.scNew.value;
+    if (scMode !== 'use') {
+      if (Array.from(next).length < S.MIN_PASSWORD) return `새 비밀번호는 ${S.MIN_PASSWORD}자 이상으로 정해 주세요.`;
+      if (next !== els.scAgain.value) return '새 비밀번호 두 칸이 서로 달라요.';
+    }
+    await sealing;
+    const locks = new Map();
+
+    if (scMode === 'change') {
+      // 모두 풀어 새로 암호화한 다음 한 번에 저장한다(중간에 실패하면 아무것도 바뀌지 않게)
+      const lock = await S.makeLock(next);
+      let store = notes;
+      let skipped = 0;
+      for (const note of secretNotes()) {
+        const opened = await S.unseal(note.blocks, old, locks);
+        if (opened) store = N.setBlocks(store, note.id, await S.seal(opened.blocks, lock));
+        else if (note.id === noteIdOf(date)) return '지금 비밀번호가 맞지 않아요.';
+        else skipped += 1;
+      }
+      const before = notes;
+      if (Object.keys(store.notes).some((id) => store.notes[id] !== before.notes[id])) notes = store;
+      if (!saveNotes()) {
+        notes = before;
+        return '저장하지 못했어요. 비밀번호는 그대로예요.';
+      }
+      session = { password: next, locks: new Map([[`${lock.iterations}|${lock.salt}`, lock]]), used: Date.now() };
+      secretLock = lock;
+      setStatus('비밀번호를 바꿨어요' + (skipped ? ` · ${skipped}건은 다른 비밀번호를 써서 그대로 뒀어요` : ''));
+      return '';
+    }
+
+    const note = openNote();
+    if (!note || !blocks || isLocked() || N.isSecret(note)) return '이 노트에는 지금 비밀번호를 걸 수 없어요.';
+    let lock = null;
+    if (scMode === 'use') {
+      for (const other of secretNotes()) {
+        const opened = await S.unseal(other.blocks, old, locks);
+        if (opened) {
+          lock = opened.lock;
+          break;
+        }
+      }
+      if (!lock) return '비밀번호가 맞지 않아요.';
+    } else lock = await S.makeLock(next);
+    const sealed = await S.seal(blocks, lock);
+    const before = notes;
+    notes = N.setBlocks(N.updateNote(notes, note.id, { template: false }), note.id, sealed);
+    if (!saveNotes()) {
+      notes = before;
+      return '저장하지 못했어요. 비밀번호를 걸지 않았어요.';
+    }
+    await History.forget([note.id]); // 암호화하기 전의 이전 버전도 지운다
+    importUndo = null;
+    locks.set(`${lock.iterations}|${lock.salt}`, lock);
+    session = { password: scMode === 'use' ? old : next, locks, used: Date.now() };
+    secretLock = lock;
+    renderPage();
+    renderNotesSide();
+    setStatus('비밀번호를 걸었어요');
+    return '';
+  }
+
   // ---------------------------------------------------------------- 그리기
 
   function renderPage() {
@@ -560,6 +773,13 @@
     els.blocks.hidden = !blocks;
     els.foot.hidden = !blocks || isLocked();
     els.blocks.classList.toggle('is-locked', isLocked());
+    const secret = Boolean(openNote() && N.isSecret(openNote()));
+    els.scPanel.hidden = !secret || Boolean(blocks);
+    els.scBar.hidden = !secretLock || Boolean(openNote() && openNote().deletedAt);
+    els.scSet.hidden = secret;
+    els.ntTemplate.closest('p').hidden = secret;
+    els.upSend.closest('.up-row').hidden = secret && !blocks;
+    els.more.querySelector('[data-action=history]').hidden = secret;
     renderNoteHead();
     renderInfo();
   }
@@ -1046,6 +1266,8 @@
     els.ntTemplate.setAttribute('aria-pressed', String(note.template === true));
     els.ntTemplate.textContent = note.template ? '📄 양식으로 쓰는 중' : '📄 양식으로 쓰기';
     els.ntLocked.hidden = !note.locked;
+    els.scSet.disabled = isLocked();
+    els.scRemove.hidden = isLocked();
     els.ntTitle.readOnly = isLocked();
     els.ntTags.readOnly = isLocked();
     els.upImport.disabled = isLocked();
@@ -1185,7 +1407,7 @@
         if (note.id === openId) a.setAttribute('aria-current', 'page');
         const title = document.createElement('span');
         title.className = 'nt-item-title';
-        title.textContent = (note.locked ? '🔒 ' : '') + N.displayTitle(note);
+        title.textContent = (N.isSecret(note) ? '🔐 ' : note.locked ? '🔒 ' : '') + N.displayTitle(note);
         const text = document.createElement('span');
         text.className = 'nt-item-text';
         text.textContent = N.summary(note, 50);
@@ -1493,7 +1715,7 @@
     const plan = importPlan();
     if (!note || !plan || !plan.blocks.length || !blocks || isLocked()) return;
     flush();
-    History.record(openNote(), { force: true });
+    keepVersion(openNote(), { force: true });
     importUndo = { noteId: note.id, blocks: structuredClone(blocks), tags: note.tags.slice() };
     const kept = mode === 'append' ? blocks.filter((b, i) => i < blocks.length - 1 || b.type === 'divider' || b.text.trim()) : [];
     blocks = [...kept, ...plan.blocks];
@@ -1618,7 +1840,7 @@
     if (!blocks) return;
     const ok = await ask({ title: '페이지 내용을 모두 지울까요?', message: '이 페이지의 블록이 모두 지워져요.', ok: '모두 지우기', danger: true });
     if (!ok) return;
-    History.record(openNote(), { force: true });
+    keepVersion(openNote(), { force: true });
     blocks = [J.createBlock('text')];
     structural({ id: blocks[0].id, offset: 0 });
   }
@@ -1710,7 +1932,7 @@
     const terms = isSearch ? results.terms : [];
     const groups = isSearch
       ? N.searchNotes(notes, terms).map(({ note, blocks: list }) => ({ note, list }))
-      : N.listNotes(notes, { tag: results.tag }).map((note) => ({ note, list: previewBlocks(note.blocks) }));
+      : N.listNotes(notes, { tag: results.tag }).map((note) => ({ note, list: N.isSecret(note) ? [] : previewBlocks(note.blocks) }));
     const found = isSearch ? App.getTodos().filter((t) => Core.matchesQuery(t, terms)) : [];
     const label = isSearch ? `‘${results.query}’ 검색 결과` : `#${results.tag} 모아 보기`;
     els.resultsTitle.textContent = `${label} · 노트 ${groups.length}건${isSearch ? ` · 할 일 ${found.length}건` : ''}`;
@@ -2762,7 +2984,8 @@
 
   const MORE = {
     history: openHistory,
-    duplicate() {
+    async duplicate() {
+      await sealing;
       const copy = N.duplicateNote(notes, noteIdOf(date));
       if (!copy) return;
       notes = copy.store;
@@ -2786,7 +3009,7 @@
     markdown() {
       const note = openNote();
       const name = N.displayTitle(note).replace(/[\\/:*?"<>|]/g, ' ').trim().slice(0, 80) || '노트';
-      window.DocxExport.downloadBytes(N.noteToMarkdown(note), name + '.md', 'text/markdown;charset=utf-8');
+      window.DocxExport.downloadBytes(N.noteToMarkdown({ ...note, blocks: blocks || [] }), name + '.md', 'text/markdown;charset=utf-8');
       setStatus('마크다운 파일을 받았어요');
     },
     print() {
@@ -2797,10 +3020,84 @@
   };
   els.more.addEventListener('click', (event) => {
     const action = event.target.closest('button')?.dataset.action;
-    if (!action || !openNote()) return;
+    if (!action || !openNote() || !blocks) return;
     els.more.open = false;
     flush();
     MORE[action]();
+  });
+
+  // ---- 비밀번호 노트
+
+  els.scSet.addEventListener('click', () => {
+    if (blocks && !isLocked()) openSecretDialog(false);
+  });
+  els.scChange.addEventListener('click', () => openSecretDialog(true));
+  els.scLock.addEventListener('click', lockSecrets);
+  els.scPanel.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!els.scPassword.value || els.scOpen.disabled) return els.scPassword.focus();
+    els.scOpen.disabled = true;
+    els.scError.textContent = '';
+    const ok = await unlockOpen(els.scPassword.value);
+    els.scOpen.disabled = false;
+    if (ok && blocks) focusBlock(blocks[0].id, 0);
+    else if (!els.scPanel.hidden) els.scPassword.select();
+  });
+  els.scCancel.addEventListener('click', () => els.scDialog.close());
+  els.scDialog.addEventListener('cancel', (event) => {
+    if (els.scOk.disabled) event.preventDefault(); // 암호화하는 동안은 닫지 않는다
+  });
+  els.scForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (els.scOk.disabled) return;
+    els.scOk.disabled = true;
+    els.scCancel.disabled = true;
+    els.scDialogError.textContent = '잠시만요…';
+    let error;
+    try {
+      error = await submitSecret();
+    } catch {
+      error = '암호화하지 못했어요. 노트는 그대로예요.';
+    }
+    els.scOk.disabled = false;
+    els.scCancel.disabled = false;
+    els.scDialogError.textContent = error;
+    if (!error) els.scDialog.close();
+  });
+  els.scDialog.addEventListener('close', () => {
+    for (const input of [els.scOld, els.scNew, els.scAgain]) input.value = '';
+  });
+  els.scRemove.addEventListener('click', async () => {
+    const id = noteIdOf(date);
+    const ok = await ask({ title: '이 노트의 비밀번호를 없앨까요?', message: '앞으로 비밀번호 없이 볼 수 있고, 암호화되지 않은 채 저장·동기화돼요.', ok: '없애기' });
+    if (!ok || noteIdOf(date) !== id || !secretLock) return;
+    flush();
+    await sealing;
+    if (noteIdOf(date) !== id || !secretLock || !blocks) return;
+    const before = notes;
+    notes = N.setBlocks(notes, id, blocks);
+    if (!saveNotes()) {
+      notes = before;
+      setStatus('저장하지 못했어요. 비밀번호는 그대로예요.');
+      return;
+    }
+    secretLock = null;
+    renderPage();
+    renderNotesSide();
+    setStatus('비밀번호를 없앴어요');
+  });
+  for (const type of ['pointerdown', 'keydown']) {
+    document.addEventListener(type, () => {
+      checkRelock(); // 오래 비워 둔 뒤의 첫 동작이면 먼저 잠근다
+      if (session) session.used = Date.now();
+    }, true);
+  }
+  setInterval(checkRelock, 15 * 1000);
+  document.addEventListener('visibilitychange', checkRelock);
+  window.addEventListener('beforeunload', (event) => {
+    if (!secretLock || (!saveTimer && !sealingCount)) return;
+    flush();
+    event.preventDefault(); // 암호화가 끝나기 전에 닫으면 방금 쓴 글을 잃을 수 있다
   });
 
   // ---- 이전 버전
@@ -2834,7 +3131,7 @@
     const v = versions[els.hvList.selectedIndex];
     versions = [];
     if (els.hvDialog.returnValue !== 'ok' || !v || !blocks || isLocked()) return;
-    await History.record(openNote(), { force: true }); // 되돌리기 전 내용도 남긴다
+    await keepVersion(openNote(), { force: true }); // 되돌리기 전 내용도 남긴다
     blocks = structuredClone(v.blocks);
     updateOpenNote({ title: v.title });
     structural(null);
